@@ -130,3 +130,111 @@ def walk_forward(dd: DayData, h: int, train_start, seeds, hp=HP_LESSON1, device:
               f"ridge alpha {alpha:g}, network epochs {epochs}")
     test_days = np.flatnonzero(dd.sessions.year.isin(test_years))
     return WalkForward(scores, models, ridges, pd.concat(histories, ignore_index=True), pd.DataFrame(windows), test_days)
+
+
+# ---------------------------------------------------------------------------------------
+# Lesson 2: fixed-epoch training, epochs chosen on several inner validation blocks, and
+# large ensembles. Early stopping on one 126-day block chose epochs largely by chance.
+# ---------------------------------------------------------------------------------------
+
+def fast_mean_ic(score: torch.Tensor, target: torch.Tensor, mask: torch.Tensor) -> float:
+    """Mean daily Spearman IC computed on tensors (ranks via argsort), for monitoring during training.
+
+    Matches daily_ic up to ties; the reported results always use daily_ic.
+    """
+    big = torch.finfo(score.dtype).max
+    rs = torch.where(mask, score, torch.full_like(score, big)).argsort(1).argsort(1).float()
+    rt = torch.where(mask, target, torch.full_like(target, big)).argsort(1).argsort(1).float()
+    return float(-ic_loss(rs, rt, mask, min_names=50))
+
+
+def fit(make_model, dd: DayData, train_days, seed: int, hp: dict, device: str, epochs: int,
+        val_days=None, early_stop: bool = False, patience: int = 8, monitor_size: int = 300):
+    """Train for ``epochs`` epochs (or until early stopping), recording IC after every epoch.
+
+    Returns (model, history). With early_stop the best validation epoch is restored; otherwise
+    the model after the last epoch is returned.
+    """
+    X, Y, M = dd.torch(device)
+    torch.manual_seed(seed)
+    rng = np.random.default_rng(seed)
+    model = make_model().to(device)
+    opt = torch.optim.AdamW(model.parameters(), lr=hp["lr"], weight_decay=hp["weight_decay"])
+    mon = torch.as_tensor(rng.choice(train_days, size=min(monitor_size, len(train_days)), replace=False), device=device)
+    val = None if val_days is None else torch.as_tensor(val_days, device=device)
+    best, best_state, wait, history = -np.inf, None, 0, []
+    for epoch in range(epochs):
+        model.train()
+        order = rng.permutation(train_days)
+        for b in range(0, len(order), hp["batch_days"]):
+            idx = torch.as_tensor(order[b:b + hp["batch_days"]], device=device)
+            loss = ic_loss(model(X[idx]), Y[idx], M[idx])
+            opt.zero_grad()
+            loss.backward()
+            opt.step()
+        model.eval()
+        with torch.no_grad():
+            tr_ic = fast_mean_ic(model(X[mon]), Y[mon], M[mon])
+            va_ic = fast_mean_ic(model(X[val]), Y[val], M[val]) if val is not None else np.nan
+        history.append((epoch + 1, tr_ic, va_ic))
+        if early_stop:
+            if va_ic > best:
+                best, wait = va_ic, 0
+                best_state = {k: v.detach().clone() for k, v in model.state_dict().items()}
+            else:
+                wait += 1
+                if wait >= patience:
+                    break
+    if early_stop:
+        model.load_state_dict(best_state)
+    return model, pd.DataFrame(history, columns=["epoch", "train_ic", "val_ic"])
+
+
+def choose_epochs(make_model, dd: DayData, year: int, h: int, train_start, seeds, hp: dict, device: str,
+                  max_epochs: int = 30, n_blocks: int = 3, smooth: int = 3):
+    """Number of epochs for the model that will predict ``year``, chosen on ``n_blocks`` inner blocks.
+
+    Block k is the 126-session validation block before year - k (k = 0 .. n_blocks-1), each with
+    a network trained only on data before it (purged). The validation curves of all blocks and
+    seeds are averaged, smoothed over ``smooth`` epochs, and the best epoch is chosen. Every
+    block lies before ``year``, so nothing from the test year is used.
+    """
+    curves = []
+    for k in range(n_blocks):
+        tr, va, _ = fold_days(dd, year - k, h, train_start)
+        for seed in seeds:
+            _, hist = fit(make_model, dd, tr, 1000 + seed, hp, device, max_epochs, val_days=va)
+            curves.append(hist.assign(block=year - k, seed=seed))
+    curves = pd.concat(curves, ignore_index=True)
+    mean_curve = curves.groupby("epoch")["val_ic"].mean()
+    smoothed = mean_curve.rolling(smooth, center=True, min_periods=1).mean()
+    return int(smoothed.idxmax()), curves, smoothed
+
+
+def walk_forward_fixed(dd: DayData, h: int, train_start, seeds, epochs_by_year: dict, hp: dict, device: str = "cpu",
+                       make_model=None, test_years=TEST_YEARS, tag: str = "") -> WalkForward:
+    """Like walk_forward, but every network trains for a fixed number of epochs per test year.
+
+    Keeps each seed's standardised scores (``seed_scores``) so ensembles of any size can be formed.
+    """
+    make_model = make_model or (lambda: MLP(dd.F, hp["hidden"], hp["dropout"]))
+    blank = lambda: np.full((dd.D, dd.nmax), np.nan, "float32")
+    scores, seed_scores = {"ridge": blank(), "mlp": blank()}, {s: blank() for s in seeds}
+    models, ridges, histories, windows = {}, {}, [], []
+    for year in test_years:
+        tr, va, te = fold_days(dd, year, h, train_start)
+        beta, alpha = ridge_fit(dd, tr, va)
+        scores["ridge"][te] = dd.X[te] @ beta
+        ridges[year] = beta
+        for seed in seeds:
+            model, hist = fit(make_model, dd, tr, seed, hp, device, epochs_by_year[year], val_days=va)
+            seed_scores[seed][te] = zscore_days(predict(model, dd, te, device), dd.exists[te])
+            histories.append(hist.assign(test_year=year, seed=seed))
+            models[(year, seed)] = model
+        scores["mlp"][te] = np.nanmean([seed_scores[s][te] for s in seeds], axis=0)
+        windows.append({"test_year": year, "train_days": len(tr), "epochs": epochs_by_year[year], "ridge_alpha": alpha})
+        print(f"{tag}{year}: {len(seeds)} networks x {epochs_by_year[year]} epochs on {len(tr)} days")
+    test_days = np.flatnonzero(dd.sessions.year.isin(test_years))
+    wf = WalkForward(scores, models, ridges, pd.concat(histories, ignore_index=True), pd.DataFrame(windows), test_days)
+    wf.seed_scores = seed_scores
+    return wf

@@ -77,3 +77,33 @@ def test_folds_are_purged_and_start_where_asked(small_market):
     assert tr.max() + 1 + 5 < va.min()                  # training labels exit before validation starts
     assert va.max() + 1 + 5 < te.min()                  # validation labels exit before the test year
     assert (dd.sessions[te].year == 2013).all()
+
+
+def test_ale_recovers_a_known_interaction_and_ignores_impossible_cells():
+    from nmg import probe
+    rng = np.random.default_rng(0)
+    X = rng.uniform(-0.5, 0.5, (20000, 3)).astype("float32")
+    f = lambda x: 2 * x[..., 0] + x[..., 1] ** 2 + 3 * x[..., 0] * x[..., 2]
+    e, a = probe.ale_1d(f, X, 0)
+    assert np.polyfit(e, a, 1)[0] == pytest.approx(2.0, abs=0.05)
+    m, _ = probe.ale_2d(f, X, 0, 2)
+    assert m[0, 0] > 0.4 and m[-1, -1] > 0.4 and m[0, -1] < -0.4      # 3 * x0 * x2 at the corners
+    assert np.nanmax(np.abs(probe.ale_2d(f, X, 0, 1)[0])) < 1e-6        # x0 and x1 do not interact
+    z = rng.uniform(-0.5, 0.5, 20000)
+    Xc = np.c_[z, -z + rng.normal(0, 0.05, 20000), z].astype("float32")
+    mc, n = probe.ale_2d(f, Xc, 0, 1)
+    assert np.isnan(mc[0, 0]) and n[0, 0] == 0                           # no stock is low on both
+
+
+def test_epoch_choice_uses_only_blocks_before_the_test_year(small_market):
+    from nmg import models
+    prices, spells = small_market
+    panel = universe.build_top_n_panel(prices, spells, "2011-01-01", "2013-12-31", top_n=60, horizons=(5,))
+    dd = tensors.pack_panel(panel, tensors.add_inputs_and_target(panel, "fwd_5"))   # >= 50 names a day for the IC
+    hp = train.HP_LESSON1 | dict(batch_days=8)
+    e, curves, _ = train.choose_epochs(lambda: models.MLP(dd.F, 8, 0.0), dd, 2013, 5, "2011-01-01", [0], hp, "cpu",
+                                       max_epochs=2, n_blocks=2)
+    assert set(curves["block"]) == {2013, 2012} and 1 <= e <= 2
+    for blk in (2013, 2012):                              # every inner block ends before its own year starts
+        _, va, _ = train.fold_days(dd, blk, 5, "2011-01-01")
+        assert dd.sessions[va].max() < pd.Timestamp(f"{blk}-01-01")

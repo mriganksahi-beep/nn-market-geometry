@@ -54,7 +54,7 @@ Architecture choices are made on the validation blocks only, never on test-year 
 | # | Topic | Notebook |
 |---|---|---|
 | 1 | Neurons, layers, loss, training; MLP vs ridge | `notebooks/lesson1_mlp.ipynb` |
-| 2 | Training discipline: overfitting, regularisation, seeds and ensembles | |
+| 2 | Training discipline: overfitting, noisy validation, ensembles, honest probes (ALE), which interactions recur | `notebooks/lesson2_training_discipline.ipynb` |
 | 3 | Embeddings and geometry: the unit sphere, cosine = correlation, anchor graphs | |
 | 4 | Attention and graphs: a graph attention layer written by hand | |
 | 5 | Recurrence: the GRU | |
@@ -67,4 +67,4 @@ Different losses weight different stocks and days, so comparing them asks where 
 
 ## Changes
 
-None yet.
+- **9 December 2026 (lesson 2, before its NSE run).** The rule for reading interactions out of a network requires a minimum size (0.10 cross-sectional SD) as well as recurrence across years. On synthetic data with one planted interaction, recurrence alone passed 33 of 45 pairs. The training recipe for lessons 3–7 is decided by lesson 2's pre-registered rule.

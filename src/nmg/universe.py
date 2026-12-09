@@ -112,3 +112,27 @@ def build_top_n_panel(prices: pd.DataFrame, spells: pd.DataFrame, start, end, to
     assert panel["date"].max() <= end, "panel reaches past the development period"
     assert (picks["ranked_on"] < picks["from"]).all(), "selection uses same-day information"
     return panel
+
+
+def load_or_build_panel(cache_dir: str, dry_run: bool, start="2011-01-01", end=None, top_n: int = 100,
+                        horizons=(5, 20)) -> pd.DataFrame:
+    """The panel from build_top_n_panel, cached as parquet in ``cache_dir`` after the first build.
+
+    The file name records every setting. Delete the file after the underlying price data are
+    refreshed (india-ml-vs-factors' run_all.ipynb), or a stale panel will be reused.
+    """
+    import os
+    from imvf.research.panel import DEV_END
+    end = end or DEV_END
+    name = (f"panel_{'synthetic' if dry_run else 'nse'}_top{top_n}_{pd.Timestamp(start):%Y%m%d}_"
+            f"{pd.Timestamp(end):%Y%m%d}_h{'-'.join(map(str, horizons))}.parquet")
+    path = os.path.join(cache_dir, name)
+    if os.path.exists(path):
+        print(f"panel loaded from cache: {path}")
+        return pd.read_parquet(path)
+    prices, spells = make_synthetic() if dry_run else load_prices()
+    panel = build_top_n_panel(prices, spells, start, end, top_n=top_n, horizons=horizons)
+    os.makedirs(cache_dir, exist_ok=True)
+    panel.to_parquet(path, index=False)
+    print(f"panel built and cached: {path}")
+    return panel

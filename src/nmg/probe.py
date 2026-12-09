@@ -164,3 +164,92 @@ def neuron_table(model, dd: DayData, days, features, device: str, path: str | No
     if path:
         fig.savefig(path, dpi=120)
     return table, fig
+
+
+# ---------------------------------------------------------------------------------------
+# Lesson 2: honest probes. The median probe above moves one feature while holding every
+# other feature at the median, which describes stocks that may not exist (illiquidity and
+# traded value move together). Accumulated local effects (ALE; Apley and Zhu, 2020) only
+# move a feature a little, within its own neighbourhood, for stocks that actually exist,
+# and add up those local changes.
+# ---------------------------------------------------------------------------------------
+
+def _edges(v: np.ndarray, bins: int) -> np.ndarray:
+    return np.unique(np.quantile(v, np.linspace(0, 1, bins + 1)))
+
+
+def _bin(v: np.ndarray, edges: np.ndarray) -> np.ndarray:
+    return np.clip(np.searchsorted(edges, v, side="right") - 1, 0, len(edges) - 2)
+
+
+def ale_1d(f, rows: np.ndarray, j: int, bins: int = 10):
+    """First-order ALE of feature j. rows: real input rows (n, F). Returns (edges, effect at edges)."""
+    e = _edges(rows[:, j], bins)
+    k = _bin(rows[:, j], e)
+    lo, hi = rows.copy(), rows.copy()
+    lo[:, j], hi[:, j] = e[k], e[k + 1]
+    d = f(hi) - f(lo)
+    n = np.bincount(k, minlength=len(e) - 1)
+    local = np.bincount(k, weights=d, minlength=len(e) - 1) / np.maximum(n, 1)
+    acc = np.concatenate([[0.0], np.cumsum(local)])
+    acc -= np.average((acc[:-1] + acc[1:]) / 2, weights=n)            # centre on the average stock
+    return e, acc
+
+
+def median_probe(f, F: int, j: int, edges: np.ndarray) -> np.ndarray:
+    """Lesson 1's probe evaluated at the same points: feature j moved, all others at the median."""
+    x = np.zeros((len(edges), F), "float32")
+    x[:, j] = edges
+    out = f(x)
+    return out - out.mean()
+
+
+def ale_2d(f, rows: np.ndarray, a: int, b: int, bins: int = 5, min_count: int = 30):
+    """Second-order ALE of features a and b: the pure interaction, measured only where stocks exist.
+
+    For the stocks in each cell of an a-by-b grid, the double difference
+    f(a_hi, b_hi) - f(a_lo, b_hi) - f(a_hi, b_lo) + f(a_lo, b_lo) is averaged; local effects are
+    accumulated over the grid and centred so no main effect of a or b remains. Cells with fewer
+    than ``min_count`` stocks are NaN (shown blank): there are not enough stocks there to say.
+    Returns (map[ka, kb], counts[ka, kb]).
+    """
+    ea, eb = _edges(rows[:, a], bins), _edges(rows[:, b], bins)
+    ka, kb = _bin(rows[:, a], ea), _bin(rows[:, b], eb)
+    def at(ai, bi):
+        x = rows.copy()
+        x[:, a], x[:, b] = ea[ka + ai], eb[kb + bi]
+        return f(x)
+    d = at(1, 1) - at(0, 1) - at(1, 0) + at(0, 0)
+    na, nb = len(ea) - 1, len(eb) - 1
+    cell = ka * nb + kb
+    n = np.bincount(cell, minlength=na * nb).reshape(na, nb)
+    local = (np.bincount(cell, weights=d, minlength=na * nb).reshape(na, nb) / np.maximum(n, 1))
+    acc = np.zeros((na + 1, nb + 1))
+    acc[1:, 1:] = np.cumsum(np.cumsum(local, 0), 1)
+    centre = (acc[:-1, :-1] + acc[1:, :-1] + acc[:-1, 1:] + acc[1:, 1:]) / 4
+    w = n / n.sum()
+    centre = centre - (centre * w).sum(1, keepdims=True) / np.maximum(w.sum(1, keepdims=True), 1e-12)
+    centre = centre - (centre * w).sum(0, keepdims=True) / np.maximum(w.sum(0, keepdims=True), 1e-12)
+    return np.where(n >= min_count, centre, np.nan), n
+
+
+def stability(maps: np.ndarray) -> dict:
+    """Does an interaction recur? maps: (years, seeds, ka, kb) ALE maps of one feature pair.
+
+    Seeds are averaged within each year. For each year, its map is correlated with the average
+    of the *other* years (leave one out), over cells populated in every year. Returns the mean of
+    those correlations, the number of years agreeing (correlation > 0), and the strength (RMS of
+    the all-years map, in cross-sectional SD).
+    """
+    year_maps = np.nanmean(maps, axis=1)
+    ok = np.isfinite(year_maps).all(0)
+    if ok.sum() < 4:
+        return {"loo_corr": np.nan, "years_agree": 0, "strength": np.nan, "cells": int(ok.sum())}
+    v = year_maps[:, ok]
+    cors = []
+    for y in range(len(v)):
+        others = np.delete(v, y, axis=0).mean(0)
+        cors.append(np.corrcoef(v[y], others)[0, 1] if v[y].std() > 0 and others.std() > 0 else np.nan)
+    cors = np.array(cors)
+    return {"loo_corr": float(np.nanmean(cors)), "years_agree": int((cors > 0).sum()),
+            "strength": float(np.sqrt((v.mean(0) ** 2).mean())), "cells": int(ok.sum())}
