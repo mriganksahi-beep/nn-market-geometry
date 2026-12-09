@@ -1,0 +1,114 @@
+"""The research universe: the N most liquid point-in-time Nifty 500 members.
+
+Rule (docs/PLAN.md): on the first session of each January and July, rank that day's
+Nifty 500 members by their average traded value over the previous 126 sessions, measured
+at the close of the session before, and keep the top N. A selected stock stays in the
+universe for six months while it remains a Nifty 500 member and trades. All inputs are
+known before the first day the selection is used.
+
+``make_synthetic`` builds an NSE-like market with one planted effect, used to check that
+a model can find a signal we know is there before trusting it on real data.
+"""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+
+from imvf.config import REPO_ROOT, load_config, repo_path
+from imvf.data.membership import Membership
+from imvf.research.features import compute_features
+from imvf.research.labels import forward_returns
+
+PRICE_COLS = ["date", "stock_id", "adj_close", "ret", "turnover_inr"]
+
+
+def load_prices() -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Adjusted NSE prices of every stock ever in the Nifty 500, and the membership spells.
+
+    Needs IMVF_DATA_ROOT pointing at the data folder written by india-ml-vs-factors.
+    """
+    spells = pd.read_csv(REPO_ROOT / "data/reference/nifty500_membership.csv", parse_dates=["start", "end"])
+    interim = repo_path(load_config()["paths"]["interim"])
+    prices = pd.read_parquet(interim / "prices.parquet", columns=PRICE_COLS)
+    prices = prices[prices["stock_id"].isin(spells["stock_id"])]      # ever-members only: saves memory
+    return prices.reset_index(drop=True), spells
+
+
+def make_synthetic(n_stocks: int = 300, start: str = "2010-01-01", end: str = "2026-11-30",
+                   seed: int = 0) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Synthetic prices with one planted effect: weekly reversal, but only in less liquid stocks.
+
+    Each stock has a fixed liquidity level. Stocks below the 80th percentile of liquidity
+    mean-revert (so, inside a top-100-of-300 universe, roughly the less liquid 40%); the rest
+    do not. A linear model can only learn the average reversal; a model that captures
+    interactions can learn "reversal only when less liquid".
+    """
+    rng = np.random.default_rng(seed)
+    dates = pd.bdate_range(start, end)
+    T, N = len(dates), n_stocks
+    level = rng.uniform(16, 22, N)                          # log traded value (Rs)
+    reverts = level < np.quantile(level, 0.80)              # the planted condition
+    k = np.where(reverts, 0.30, 0.0)                        # reversal strength
+    beta = rng.uniform(0.6, 1.4, N)
+    ivol = rng.uniform(0.012, 0.025, N)
+    mkt = rng.normal(0.0003, 0.010, T)
+    e = np.zeros((T, N))
+    for t in range(T):
+        past = e[max(0, t - 5):t].sum(axis=0)
+        e[t] = -k * past / 5 + rng.normal(0, ivol)
+    r = beta * mkt[:, None] + e
+    close = 100 * np.cumprod(1 + r, axis=0)
+    tv = np.exp(level + 0.3 * rng.standard_normal((T, N)))
+    ids = [f"S{i:03d}" for i in range(N)]
+    prices = pd.DataFrame({"date": np.repeat(dates, N), "stock_id": np.tile(ids, T),
+                           "adj_close": close.ravel(), "ret": r.ravel(), "turnover_inr": tv.ravel()})
+    spells = pd.DataFrame({"stock_id": ids, "start": pd.Timestamp(start), "end": pd.NaT})
+    return prices, spells
+
+
+def reconstitution_dates(sessions: pd.DatetimeIndex, end: pd.Timestamp) -> pd.Series:
+    """First session of each January and July after the first session, up to ``end``."""
+    s = pd.Series(sessions, index=sessions)
+    recon = s.groupby([sessions.year, sessions.month > 6]).first()
+    return recon[(recon > sessions[0]) & (recon <= end)].sort_values().reset_index(drop=True)
+
+
+def build_top_n_panel(prices: pd.DataFrame, spells: pd.DataFrame, start, end, top_n: int = 100,
+                      horizons=(5, 20)) -> pd.DataFrame:
+    """Features, forward-return labels and the top-N universe, signal dates ``start``..``end``.
+
+    Labels needing a price after ``end`` are NaN (the purge at the edge of the development
+    period), so nothing after ``end`` can reach a model.
+    """
+    start, end = pd.Timestamp(start), pd.Timestamp(end)
+    feats = compute_features(prices)
+    labels = forward_returns(prices, horizons=horizons, label_end=end)
+    labels = labels[["stock_id", "date"] + [f"fwd_{h}" for h in horizons]]
+    p = prices.sort_values(["stock_id", "date"])
+    tv126 = (p.groupby("stock_id", sort=False)["turnover_inr"]
+              .rolling(126, min_periods=100).mean().reset_index(level=0, drop=True))
+    liq = p[["stock_id", "date"]].assign(tv126=tv126.reindex(p.index).to_numpy())
+    df = (feats.merge(labels, on=["stock_id", "date"], validate="1:1")
+               .merge(liq, on=["stock_id", "date"], validate="1:1"))
+    m = Membership(spells.rename(columns={"stock_id": "symbol"}), pd.Timestamp("2010-01-01"),
+                   prices["date"].max(), None)
+    df["member"] = m.mask(df[["stock_id", "date"]]).to_numpy()
+
+    sessions = pd.DatetimeIndex(sorted(df["date"].unique()))
+    recon = reconstitution_dates(sessions, end)
+    picks = []
+    for i, r in enumerate(recon):
+        prev = sessions[sessions.get_loc(r) - 1]                       # ranked on the session before
+        pool = df[(df["date"] == prev) & df["member"] & df["tv126"].notna()]
+        chosen = pool.nlargest(top_n, "tv126")["stock_id"]
+        until = recon.iloc[i + 1] if i + 1 < len(recon) else end + pd.Timedelta(days=1)
+        picks.append(pd.DataFrame({"stock_id": chosen.to_numpy(), "from": r, "until": until, "ranked_on": prev}))
+    picks = pd.concat(picks, ignore_index=True)
+    x = df.merge(picks, on="stock_id")
+    x = x[(x["date"] >= x["from"]) & (x["date"] < x["until"]) & x["member"]]
+    panel = x[(x["date"] >= start) & (x["date"] <= end)]
+    panel = panel.drop(columns=["from", "until", "ranked_on"]).sort_values(["date", "stock_id"]).reset_index(drop=True)
+    assert not panel.duplicated(["date", "stock_id"]).any()
+    assert panel["date"].max() <= end, "panel reaches past the development period"
+    assert (picks["ranked_on"] < picks["from"]).all(), "selection uses same-day information"
+    return panel

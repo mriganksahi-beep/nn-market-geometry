@@ -1,0 +1,70 @@
+# Research plan
+
+*Written 9 December 2026, before any model in this repository was run on NSE data. Changes are recorded at the end, with their dates.*
+
+## The question
+
+Can neural networks give economically interpretable insight into how Indian large-cap stocks move together, and does that insight predict which stocks will outperform their peers over the following week?
+
+The long-run idea is to treat the market on each day as a set of points on a unit hypersphere, one per stock, where the angle between two stocks measures how alike they behave. Short-term shocks deform this geometry; slow-moving anchors (three months to three years) describe where each stock structurally belongs. Two kinds of deformation should mean different things:
+
+- **Temporary dislocation.** A stock pulled away from long-standing peers by short-term flows should snap back.
+- **Migration.** A stock whose recent neighbourhood has drifted away from its long-run one, consistently across horizons, is being re-rated into a new group and should keep moving.
+
+Network architecture is treated as a hypothesis about the market: a graph layer claims that peers matter, a recurrent layer claims that the path matters, a spherical embedding claims that behaviour is a direction. Each piece is kept only if it improves out-of-sample prediction over the simpler model below it.
+
+## What counts as an insight
+
+A pattern read from inside a network (attention weights, embeddings, neurons) is reported as an insight only if:
+
+1. **The model predicts.** It has positive out-of-sample IC beyond the rung below it. Otherwise its internal structure is a fit to noise.
+2. **The pattern is stable** across random seeds and across most walk-forward years.
+3. **The pattern holds up when tested.** Removing what the model says it relies on changes its predictions more than removing something at random, and the pattern agrees with known events where these exist.
+
+A pattern that fails (1) but passes (2) and (3) may be reported as a *description* of market structure, labelled as such.
+
+## Fixed design
+
+| | |
+|---|---|
+| Data | Adjusted NSE prices and point-in-time Nifty 500 membership from [india-ml-vs-factors](https://github.com/mriganksahi-beep/india-ml-vs-factors) (package `imvf`), whose features, labels and walk-forward windows are reused, not reimplemented |
+| Universe | On the first session of each January and July, the 100 point-in-time Nifty 500 members with the highest average traded value over the previous 126 sessions, measured at the previous close. A stock stays in the universe for six months while it remains a member and trades. Reason: the edge found in the 500-stock paper sat in illiquid stocks that are expensive to trade, and stale prices in illiquid stocks create false lead–lag patterns that a graph model would "discover" |
+| Target | The 5-day forward return, entered at the close of t+1 (as in `imvf`), turned each day into a Gaussian rank. 20-day returns are kept for comparison with the paper |
+| Loss | Minus the daily Pearson correlation between continuous scores and the Gaussian-rank target (differentiable, close to Spearman). Evaluation uses true daily Spearman IC |
+| Validation | Expanding walk-forward: one model per test year 2016–2023, a 126-session validation block before each, labels purged at both boundaries (`imvf.research.models.make_window` / `split_masks`) |
+| Training start | 2011 (features need about a year of history from January 2010). A 2014 start, matching the paper, is run as a declared robustness check |
+| Holdout | 2024 onward stays sealed. It is opened once, after a frozen specification is written, as in `india-ml-vs-factors` |
+| Uncertainty | Circular block bootstrap of daily ICs (60-session blocks); differences computed day by day on identical days |
+| Trial log | Every configuration evaluated is appended to the trial log, so the number of attempts is known when the best is judged |
+
+Architecture choices are made on the validation blocks only, never on test-year IC.
+
+## The ladder
+
+| Rung | Model | Question |
+|---|---|---|
+| 0 | The four classic factors, 1-week and 1-month reversal, fixed peer reversal | What does the simple version already capture? |
+| 1 | Hand-built geometry features (dislocation from anchor peers at 60/250/500/750 days, neighbourhood migration, market-wide correlation as an interaction only) with ridge and LightGBM | Does multi-horizon geometry carry information? |
+| 2 | MLP on the canonical features | Does a network add anything over ridge on the same inputs? |
+| 3 | Graph attention over anchor-peer graphs, one head per horizon | Do learned peer weights beat correlation weights? |
+| 4 | + GRU over the last 10 days | Does the path of the deformation matter beyond its current state? |
+
+## Lessons
+
+| # | Topic | Notebook |
+|---|---|---|
+| 1 | Neurons, layers, loss, training; MLP vs ridge | `notebooks/lesson1_mlp.ipynb` |
+| 2 | Training discipline: overfitting, regularisation, seeds and ensembles | |
+| 3 | Embeddings and geometry: the unit sphere, cosine = correlation, anchor graphs | |
+| 4 | Attention and graphs: a graph attention layer written by hand | |
+| 5 | Recurrence: the GRU | |
+| 6 | Opening the box: attention maps, the market atlas, shock-propagation probes, faithfulness tests | |
+| 7 | The spatio-temporal hypersphere model | |
+
+## Comparing loss functions (later)
+
+Different losses weight different stocks and days, so comparing them asks where in the cross-section the predictable signal lies. To keep this from becoming a search for the best number, before any run we fix the 3–4 losses to compare (correlation, pairwise, listwise, top-weighted correlation), what each is expected to show and why, and a diagnostic that would confirm the explanation. For example, a top-weighted loss that wins must win in the top decile. Comparisons use validation blocks only, and every result is reported. "The loss does not matter" is an acceptable finding.
+
+## Changes
+
+None yet.

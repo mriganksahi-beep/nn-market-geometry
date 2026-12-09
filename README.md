@@ -1,0 +1,53 @@
+# Neural networks and the geometry of Indian stock markets
+
+*Mrigank Shekhar Sahi · research in progress, started December 2026 · [research plan](docs/PLAN.md)*
+
+This project asks whether neural networks can give economically interpretable insight into how India's large-cap stocks move together, and whether that insight predicts which stocks will outperform their peers over the following week.
+
+The long-run model treats the market on each day as a set of points on a unit hypersphere, one per stock, where the angle between two stocks measures how alike they behave. Short-term shocks deform this geometry, and slow-moving anchors (three months to three years) describe where each stock structurally belongs. A stock pulled away from its long-run peers by short-term flows should snap back; a stock whose neighbourhood is drifting consistently across horizons is being re-rated into a new group.
+
+The project builds up to that model one piece at a time. Each network component (a graph layer, a recurrent layer, a spherical embedding) is a claim about how the market is organised, and is kept only if it improves out-of-sample prediction over the simpler model below it. Patterns read from inside a network are reported as insights only if the model predicts, the pattern is stable across seeds and years, and removing what the model relies on actually changes its predictions ([docs/PLAN.md](docs/PLAN.md)).
+
+It is also a course in neural networks, written as it is worked through: each lesson pairs a short explanation with a notebook that runs on real NSE data.
+
+## Status
+
+| Lesson | Topic | Status |
+|---|---|---|
+| 1 | Neurons, layers, loss and training: an MLP against ridge ([notes](docs/lessons/01_neural_network_basics.md), [notebook](notebooks/lesson1_mlp.ipynb)) | Ready to run (dry run, then NSE data) |
+| 2 | Training discipline: overfitting, regularisation, ensembles | |
+| 3 | Embeddings and geometry: the unit sphere and anchor graphs | |
+| 4 | Graph attention, written by hand | |
+| 5 | Recurrence: the GRU | |
+| 6 | Opening the box: attention maps, market atlas, shock propagation | |
+| 7 | The spatio-temporal hypersphere model | |
+
+## Data and design
+
+Prices and point-in-time Nifty 500 membership come from the companion repository [india-ml-vs-factors](https://github.com/mriganksahi-beep/india-ml-vs-factors), built only from public NSE sources and checked against 19 archived official index lists. Its features, labels and walk-forward windows are imported, not reimplemented, so its protections against look-ahead carry over.
+
+- **Universe.** The 100 most liquid point-in-time Nifty 500 members, re-selected every January and July from traded value known the day before.
+- **Target.** Each stock's rank by its return over the next 5 trading days, entered one day after the signal.
+- **Validation.** One model per test year 2016–2023, each trained only on earlier years with purged boundaries. 2024 onward is sealed until a frozen final test.
+
+## Running it
+
+Open a notebook in Colab (File → Open notebook → GitHub → `mriganksahi-beep/nn-market-geometry`) and choose Runtime → Run all. The first cell clones this repository and india-ml-vs-factors. With `DRY_RUN = True` the notebook runs on synthetic data with a planted signal and needs nothing else. With `DRY_RUN = False` it reads the adjusted prices that india-ml-vs-factors' `run_all.ipynb` keeps on Google Drive.
+
+```
+src/nmg/      universe, tensors, metrics, models, train, evaluate, probe
+notebooks/    lesson notebooks (built from notebooks/src/*.py by scripts/build_notebooks.py)
+docs/         research plan and lesson notes
+results/      outputs of each run, with RESULTS.md summaries
+tests/        checks on the loss, the yardstick, the universe and the purge
+```
+
+Local tests: clone both repositories side by side, then `pytest` from this one.
+
+## Declaration of AI use
+
+The code, notebooks and documentation were written with Claude (Anthropic) under the author's direction; commits co-authored by Claude are marked as such. Research design, judgements and conclusions are the author's.
+
+## License
+
+MIT for code and documentation. Market data are not included.

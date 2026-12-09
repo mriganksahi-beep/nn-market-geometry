@@ -1,0 +1,12 @@
+# Colab has all of these preinstalled; listed for local runs (Python 3.11+).
+# The data layer comes from india-ml-vs-factors, cloned next to this repository.
+numpy
+pandas
+scipy
+pyarrow
+pyyaml
+torch
+matplotlib
+lightgbm
+tabulate
+pytest
