@@ -127,7 +127,7 @@ def interaction_maps(f, features, pairs, path: str | None = None):
         ax.set_ylabel(f"{fb} (daily rank)")
         ax.set_title(f"{fa} × {fb}: max |interaction| {lim:.2f} SD")
         fig.colorbar(c, ax=ax, fraction=0.046)
-    fig.suptitle("Pure interaction learned by the network (red = score raised, blue = lowered)")
+    fig.suptitle("Pure interaction learned by the network (blue = score raised, red = lowered)")
     fig.tight_layout()
     if path:
         fig.savefig(path, dpi=120)
