@@ -74,8 +74,11 @@ def reconstitution_dates(sessions: pd.DatetimeIndex, end: pd.Timestamp) -> pd.Se
 
 
 def build_top_n_panel(prices: pd.DataFrame, spells: pd.DataFrame, start, end, top_n: int = 100,
-                      horizons=(5, 20)) -> pd.DataFrame:
+                      horizons=(5, 20), skip: int = 0) -> pd.DataFrame:
     """Features, forward-return labels and the top-N universe, signal dates ``start``..``end``.
+
+    With ``skip`` > 0 the universe is the next ``top_n`` after the ``skip`` most liquid (e.g. skip=100,
+    top_n=100 gives ranks 101-200), chosen by the same rule on the same dates.
 
     Labels needing a price after ``end`` are NaN (the purge at the edge of the development
     period), so nothing after ``end`` can reach a model.
@@ -100,7 +103,7 @@ def build_top_n_panel(prices: pd.DataFrame, spells: pd.DataFrame, start, end, to
     for i, r in enumerate(recon):
         prev = sessions[sessions.get_loc(r) - 1]                       # ranked on the session before
         pool = df[(df["date"] == prev) & df["member"] & df["tv126"].notna()]
-        chosen = pool.nlargest(top_n, "tv126")["stock_id"]
+        chosen = pool.nlargest(skip + top_n, "tv126")["stock_id"].iloc[skip:]
         until = recon.iloc[i + 1] if i + 1 < len(recon) else end + pd.Timedelta(days=1)
         picks.append(pd.DataFrame({"stock_id": chosen.to_numpy(), "from": r, "until": until, "ranked_on": prev}))
     picks = pd.concat(picks, ignore_index=True)
@@ -118,7 +121,7 @@ def build_top_n_panel(prices: pd.DataFrame, spells: pd.DataFrame, start, end, to
 
 
 def load_or_build_panel(cache_dir: str, dry_run: bool, start="2011-01-01", end=None, top_n: int = 100,
-                        horizons=(5, 20), synthetic: str = "basic") -> pd.DataFrame:
+                        horizons=(5, 20), synthetic: str = "basic", skip: int = 0) -> pd.DataFrame:
     """The panel from build_top_n_panel, cached as parquet in ``cache_dir`` after the first build.
 
     The file name records every setting. Delete the file after the underlying price data are
@@ -128,14 +131,15 @@ def load_or_build_panel(cache_dir: str, dry_run: bool, start="2011-01-01", end=N
     from imvf.research.panel import DEV_END
     end = end or DEV_END
     source = ("synthetic" if synthetic == "basic" else f"synthetic-{synthetic}") if dry_run else "nse"
-    name = (f"panel_{source}_top{top_n}_{pd.Timestamp(start):%Y%m%d}_"
+    size = f"top{top_n}" if skip == 0 else f"rank{skip + 1}-{skip + top_n}"
+    name = (f"panel_{source}_{size}_{pd.Timestamp(start):%Y%m%d}_"
             f"{pd.Timestamp(end):%Y%m%d}_h{'-'.join(map(str, horizons))}.parquet")
     path = os.path.join(cache_dir, name)
     if os.path.exists(path):
         print(f"panel loaded from cache: {path}")
         return pd.read_parquet(path)
     prices, spells = load_market(dry_run, synthetic)[:2]
-    panel = build_top_n_panel(prices, spells, start, end, top_n=top_n, horizons=horizons)
+    panel = build_top_n_panel(prices, spells, start, end, top_n=top_n, horizons=horizons, skip=skip)
     os.makedirs(cache_dir, exist_ok=True)
     panel.to_parquet(path, index=False)
     print(f"panel built and cached: {path}")
@@ -143,7 +147,7 @@ def load_or_build_panel(cache_dir: str, dry_run: bool, start="2011-01-01", end=N
 
 
 def make_synthetic_sectors(n_stocks: int = 300, n_sectors: int = 10, start: str = "2010-01-01", end: str = "2026-11-30",
-                           seed: int = 0, reversal: float = 0.30):
+                           seed: int = 0, reversal: float = 0.30, stress: bool = False, stress_reversal: float | None = None):
     """Synthetic prices with sector structure, for lesson 3's dry run.
 
     Return = beta x market + loading x own sector's factor + idiosyncratic part. The planted effect: the
@@ -152,6 +156,11 @@ def make_synthetic_sectors(n_stocks: int = 300, n_sectors: int = 10, start: str 
     which does not revert; subtracting its peers' move removes most of the sector part. So peer-relative
     dislocation should predict next week's return better than the stock's own move, and correlation
     peers should recover the sectors.
+
+    With ``stress`` the market switches between calm and stressed spells (a two-state chain; stressed spells
+    last about 100 sessions and calm ones about 250, like the months-long stress episodes of real markets). Stress raises market and sector volatility, so stocks
+    move together more. The reversal strength is ``reversal`` when calm and ``stress_reversal`` when stressed
+    (equal to ``reversal`` unless given): lesson 3b's planted effect, or its absence.
 
     Returns (prices, spells, industry): industry maps stock_id to its sector name.
     """
@@ -163,12 +172,24 @@ def make_synthetic_sectors(n_stocks: int = 300, n_sectors: int = 10, start: str 
     beta = rng.uniform(0.7, 1.3, N)
     load = rng.uniform(0.6, 1.4, N)
     ivol = rng.uniform(0.010, 0.018, N)
-    mkt = rng.normal(0.0003, 0.010, T)
-    fac = rng.normal(0.0, 0.010, (T, n_sectors))
+    if stress:
+        regime = np.zeros(T, dtype=int)
+        for t in range(1, T):
+            stay = 0.99 if regime[t - 1] == 1 else 0.996       # stressed spells ~100 sessions, calm ~250
+            regime[t] = regime[t - 1] if rng.random() < stay else 1 - regime[t - 1]
+    else:
+        regime = np.zeros(T, dtype=int)
+    k_t = np.where(regime == 1, reversal if stress_reversal is None else stress_reversal, reversal)
+    if stress:
+        mkt = 0.0003 + rng.normal(0.0, 1.0, T) * np.where(regime == 1, 0.022, 0.008)
+        fac = rng.normal(0.0, 1.0, (T, n_sectors)) * np.where(regime == 1, 0.016, 0.008)[:, None]
+    else:                                             # unchanged from lesson 3, so its dry run stays reproducible
+        mkt = rng.normal(0.0003, 0.010, T)
+        fac = rng.normal(0.0, 0.010, (T, n_sectors))
     e = np.zeros((T, N))
     for t in range(T):
         past = e[max(0, t - 5):t].sum(axis=0)
-        e[t] = -reversal * past / 5 + rng.normal(0, ivol)
+        e[t] = -k_t[t] * past / 5 + rng.normal(0, ivol)
     r = beta * mkt[:, None] + load * fac[:, sector] + e
     close = 100 * np.cumprod(1 + r, axis=0)
     tv = np.exp(level + 0.3 * rng.standard_normal((T, N)))
@@ -198,5 +219,9 @@ def load_market(dry_run: bool, synthetic: str = "basic"):
         return prices, spells, load_industries()
     if synthetic == "sectors":
         return make_synthetic_sectors()
+    if synthetic == "sectors-stress":                 # lesson 3b: reversal stronger in stressed spells (planted)
+        return make_synthetic_sectors(stress=True, reversal=0.15, stress_reversal=0.60)
+    if synthetic == "sectors-stress-null":            # lesson 3b: stressed spells, but reversal the same throughout
+        return make_synthetic_sectors(stress=True, reversal=0.25, stress_reversal=0.25)
     prices, spells = make_synthetic()
     return prices, spells, pd.Series("Synthetic", index=spells["stock_id"], name="industry")

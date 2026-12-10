@@ -117,3 +117,34 @@ def test_z5_scales_by_the_days_actually_summed():
         assert ret.z5[t, 0] == pytest.approx(expected, rel=1e-9)
     else:
         assert np.isnan(ret.z5[t, 0])
+
+
+def test_rank_offset_universe_is_the_next_hundred():
+    prices, spells, _ = universe.make_synthetic_sectors(n_stocks=120, n_sectors=4, start="2010-01-01", end="2012-12-31", seed=4)
+    top = universe.build_top_n_panel(prices, spells, "2011-01-01", "2012-06-29", top_n=30, horizons=(5,))
+    nxt = universe.build_top_n_panel(prices, spells, "2011-01-01", "2012-06-29", top_n=30, horizons=(5,), skip=30)
+    both = universe.build_top_n_panel(prices, spells, "2011-01-01", "2012-06-29", top_n=60, horizons=(5,))
+    assert top.merge(nxt, on=["date", "stock_id"]).empty                       # disjoint on every day
+    union = pd.concat([top, nxt])[["date", "stock_id"]].sort_values(["date", "stock_id"]).reset_index(drop=True)
+    pd.testing.assert_frame_equal(union, both[["date", "stock_id"]].sort_values(["date", "stock_id"]).reset_index(drop=True))
+
+
+def test_compression_series_matches_the_geometry_measure(market):
+    from nmg import regimes
+    _, _, _, panel, ret = market
+    g = geometry.build_geometry(panel, ret, windows=(63, 250), verbose=False)
+    c = regimes.compression_series(panel, ret)
+    raw = g.groupby("date")["compression"].first()
+    assert np.allclose(raw.loc[c.index].to_numpy(), c["compression"].to_numpy(), equal_nan=True)
+
+
+def test_group_difference_bootstrap():
+    from nmg import evaluate
+    rng = np.random.default_rng(0)
+    idx = pd.bdate_range("2016-01-01", periods=2000)
+    g = pd.Series(np.repeat(rng.random(40) > 0.5, 50), index=idx)            # groups come in 50-day spells
+    v = pd.Series(rng.normal(0, 0.1, 2000) + 0.03 * g, index=idx)
+    d, lo, hi = evaluate.block_bootstrap_group_diff(v, g)
+    assert d == pytest.approx(v[g].mean() - v[~g].mean()) and lo < 0.03 < hi and lo > 0
+    d0, lo0, hi0 = evaluate.block_bootstrap_group_diff(pd.Series(rng.normal(0, 0.1, 2000), index=idx), g)
+    assert lo0 < 0 < hi0

@@ -18,6 +18,7 @@ It is also a course in neural networks, written as it is worked through: each le
 | 2 | Training discipline: overfitting, noisy validation, ensembles, honest probes ([notes](docs/lessons/02_training_discipline.md), [notebook](notebooks/lesson2_training_discipline.ipynb)) | Done: recipe adopted; early stopping was noise; no interaction large enough to recur ([results](results/lesson2/RESULTS.md)) |
 | 2b | Do the network's interactions predict? Ridge with interactions chosen without look-ahead ([notebook](notebooks/lesson2b_interaction_test.ipynb)) | Done: no interaction qualified; even hindsight-chosen ones add nothing to ridge ([results](results/lesson2b/RESULTS.md)) |
 | 3 | Stocks as points on a sphere: anchor graphs, dislocation, migration; does the geometry carry information? ([notes](docs/lessons/03_embeddings_and_geometry.md), [notebook](notebooks/lesson3_geometry.ipynb)) | Done: geometry adds nothing to ridge, stable-neighbourhood idea not supported; peer-relative reversal exists, concentrated in compressed markets ([results](results/lesson3/RESULTS.md)) |
+| 3b | Is weekly reversal stronger when stocks move together? A test on stocks ranked 101–200, which played no part in spotting the pattern ([notebook](notebooks/lesson3b_compression_reversal.ipynb)) | Ready to run |
 | 4 | Graph attention, written by hand | |
 | 5 | Recurrence: the GRU | |
 | 6 | Opening the box: attention maps, market atlas, shock propagation | |

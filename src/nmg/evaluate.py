@@ -45,3 +45,27 @@ def log_trials(path: str, lesson: int, rows: pd.DataFrame, config: dict, note: s
                          "mean_ic": r["mean_ic"], "ci_low": r["ci_low"], "ci_high": r["ci_high"], "days": r["days"],
                          "note": note} for _, r in rows.iterrows()])
     out.to_csv(path, mode="a", header=not os.path.exists(path), index=False)
+
+
+def block_bootstrap_group_diff(values: pd.Series, in_group: pd.Series, block: int = 60, n_boot: int = 2000,
+                               seed: int = 0, alpha: float = 0.05) -> tuple[float, float, float]:
+    """mean(values on group days) - mean(values on other days), with a circular block-bootstrap interval.
+
+    Days are resampled in blocks of consecutive days, keeping each day's value and group together, so the
+    interval respects both the autocorrelation of daily ICs and the clustering of group days in time.
+    """
+    df = pd.DataFrame({"v": values, "g": in_group}).dropna()
+    v, g = df["v"].to_numpy(float), df["g"].to_numpy(bool)
+    n = len(v)
+    if n < 2 * block or g.all() or not g.any():
+        raise ValueError("not enough days in both groups for a block bootstrap")
+    stat = lambda vv, gg: vv[gg].mean() - vv[~gg].mean() if gg.any() and (~gg).any() else np.nan
+    rng = np.random.default_rng(seed)
+    n_blocks = int(np.ceil(n / block))
+    ve, ge = np.concatenate([v, v[:block]]), np.concatenate([g, g[:block]])
+    stats = np.empty(n_boot)
+    for b in range(n_boot):
+        idx = np.concatenate([np.arange(s, s + block) for s in rng.integers(0, n, n_blocks)])[:n]
+        stats[b] = stat(ve[idx], ge[idx])
+    lo, hi = np.nanquantile(stats, [alpha / 2, 1 - alpha / 2])
+    return float(stat(v, g)), float(lo), float(hi)
