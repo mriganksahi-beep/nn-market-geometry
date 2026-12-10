@@ -114,8 +114,44 @@ class WalkForward:
     test_days: np.ndarray
 
 
+# ---------------------------------------------------------------------------------------
+# Checkpoints: every trained network is saved as soon as it finishes, so a run that is
+# interrupted (e.g. a Colab disconnect) resumes where it stopped when it is started again.
+# ---------------------------------------------------------------------------------------
+
+def _ckpt_load(path, make_model, device):
+    import os
+    if path is None or not os.path.exists(path):
+        return None
+    saved = torch.load(path, map_location=device, weights_only=False)
+    model = make_model().to(device)
+    model.load_state_dict(saved["state"])
+    if saved.get("first") is not None:
+        model.first_epoch_state = saved["first"]
+    return model, saved["history"]
+
+
+def _ckpt_save(path, model, history):
+    import os
+    if path is None:
+        return
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    torch.save({"state": model.state_dict(), "first": getattr(model, "first_epoch_state", None), "history": history}, tmp)
+    os.replace(tmp, path)                       # a disconnect mid-write never leaves a half-written checkpoint
+
+
+def _train_or_load(path, make_model, device, train_fn):
+    got = _ckpt_load(path, make_model, device)
+    if got is not None:
+        return got[0], got[1], True
+    model, hist = train_fn()
+    _ckpt_save(path, model, hist)
+    return model, hist, False
+
+
 def walk_forward(dd: DayData, h: int, train_start, seeds, hp=HP_LESSON1, device: str = "cpu",
-                 make_model=None, test_years=TEST_YEARS, tag: str = "") -> WalkForward:
+                 make_model=None, test_years=TEST_YEARS, tag: str = "", checkpoint: str | None = None) -> WalkForward:
     """Ridge and an ensemble of networks (one per seed), retrained for each test year."""
     make_model = make_model or (lambda: MLP(dd.F, hp["hidden"], hp["dropout"]))
     scores = {"ridge": np.full((dd.D, dd.nmax), np.nan, "float32"), "mlp": np.full((dd.D, dd.nmax), np.nan, "float32")}
@@ -127,7 +163,9 @@ def walk_forward(dd: DayData, h: int, train_start, seeds, hp=HP_LESSON1, device:
         ridges[year] = beta
         ens, epochs = [], []
         for seed in seeds:
-            model, hist = train_network(make_model, dd, tr, va, seed, hp, device)
+            path = None if checkpoint is None else f"{checkpoint}/early_stop_{year}_seed{seed}.pt"
+            model, hist, _ = _train_or_load(path, make_model, device,
+                                            lambda: train_network(make_model, dd, tr, va, seed, hp, device))
             ens.append(zscore_days(predict(model, dd, te, device), dd.exists[te]))
             histories.append(hist.assign(test_year=year, seed=seed))
             models[(year, seed)] = model
@@ -202,7 +240,7 @@ def fit(make_model, dd: DayData, train_days, seed: int, hp: dict, device: str, e
 
 
 def choose_epochs(make_model, dd: DayData, year: int, h: int, train_start, seeds, hp: dict, device: str,
-                  max_epochs: int = 30, n_blocks: int = 3, smooth: int = 3):
+                  max_epochs: int = 30, n_blocks: int = 3, smooth: int = 3, checkpoint: str | None = None):
     """Number of epochs for the model that will predict ``year``, chosen on ``n_blocks`` inner blocks.
 
     Block k is the 126-session validation block before year - k (k = 0 .. n_blocks-1), each with
@@ -214,7 +252,9 @@ def choose_epochs(make_model, dd: DayData, year: int, h: int, train_start, seeds
     for k in range(n_blocks):
         tr, va, _ = fold_days(dd, year - k, h, train_start)
         for seed in seeds:
-            _, hist = fit(make_model, dd, tr, 1000 + seed, hp, device, max_epochs, val_days=va)
+            path = None if checkpoint is None else f"{checkpoint}/inner_{year}_block{year - k}_seed{seed}.pt"
+            _, hist, _ = _train_or_load(path, make_model, device,
+                                        lambda: fit(make_model, dd, tr, 1000 + seed, hp, device, max_epochs, val_days=va))
             curves.append(hist.assign(block=year - k, seed=seed))
     curves = pd.concat(curves, ignore_index=True)
     mean_curve = curves.groupby("epoch")["val_ic"].mean()
@@ -223,7 +263,7 @@ def choose_epochs(make_model, dd: DayData, year: int, h: int, train_start, seeds
 
 
 def walk_forward_fixed(dd: DayData, h: int, train_start, seeds, epochs_by_year: dict, hp: dict, device: str = "cpu",
-                       make_model=None, test_years=TEST_YEARS, tag: str = "") -> WalkForward:
+                       make_model=None, test_years=TEST_YEARS, tag: str = "", checkpoint: str | None = None) -> WalkForward:
     """Like walk_forward, but every network trains for a fixed number of epochs per test year.
 
     Keeps each seed's standardised scores (``seed_scores``) so ensembles of any size can be formed.
@@ -238,7 +278,9 @@ def walk_forward_fixed(dd: DayData, h: int, train_start, seeds, epochs_by_year: 
         scores["ridge"][te] = dd.X[te] @ beta
         ridges[year] = beta
         for seed in seeds:
-            model, hist = fit(make_model, dd, tr, seed, hp, device, epochs_by_year[year], val_days=va)
+            path = None if checkpoint is None else f"{checkpoint}/fixed_{year}_e{epochs_by_year[year]}_seed{seed}.pt"
+            model, hist, _ = _train_or_load(path, make_model, device,
+                                            lambda: fit(make_model, dd, tr, seed, hp, device, epochs_by_year[year], val_days=va))
             seed_scores[seed][te] = zscore_days(predict(model, dd, te, device), dd.exists[te])
             histories.append(hist.assign(test_year=year, seed=seed))
             models[(year, seed)] = model

@@ -14,6 +14,9 @@
 # This lesson fixes all three and freezes a training recipe for the rest of the project. Concepts are in
 # [`docs/lessons/02_training_discipline.md`](../docs/lessons/02_training_discipline.md).
 #
+# **If Colab disconnects:** reconnect and choose Runtime → Run all again. Every trained network is saved to Drive as
+# soon as it finishes (in `checkpoints/`), so the rerun skips them and carries on where it stopped.
+#
 # **How to run.** Runtime → Run all, dry run first (`DRY_RUN = True`), then `DRY_RUN = False`. Each takes
 # about 40–60 minutes on CPU; a GPU runtime is faster. The panel is cached on the first run, so later runs start faster.
 
@@ -92,6 +95,7 @@ PROJECT_DIR = f'{ROOT}/results' if DRY_RUN else f'{DATA}/nn-market-geometry'
 OUT = OUT or (f'{PROJECT_DIR}/lesson2_dry_run' if DRY_RUN else f'{PROJECT_DIR}/lesson2')
 CACHE = f'{ROOT}/.cache' if DRY_RUN else f'{PROJECT_DIR}/cache'
 os.makedirs(OUT, exist_ok=True)
+CKPT = f'{OUT}/checkpoints'      # every trained network is saved here; rerunning skips finished ones
 
 import time, itertools
 import numpy as np, pandas as pd, torch
@@ -139,7 +143,8 @@ t0 = time.time()
 demo = []
 for name, hp in SETTINGS.items():
     for seed in range(3):
-        _, hist = train.fit(make_mlp(hp), dd, tr_demo, seed, hp, DEVICE, 40, val_days=va_demo)
+        _, hist, _ = train._train_or_load(f'{CKPT}/demo_{name.replace(" ", "_")}_seed{seed}.pt', make_mlp(hp), DEVICE,
+                                         lambda: train.fit(make_mlp(hp), dd, tr_demo, seed, hp, DEVICE, 40, val_days=va_demo))
         demo.append(hist.assign(setting=name, seed=seed))
 demo = pd.concat(demo, ignore_index=True)
 print(f'Part A: {time.time() - t0:.0f}s')
@@ -167,7 +172,7 @@ display(gap.loc[list(SETTINGS)])
 
 # %%
 t0 = time.time()
-wf_l1 = train.walk_forward(dd, H, TRAIN_START, SEEDS_L1, device=DEVICE, tag='[lesson 1 recipe] ')
+wf_l1 = train.walk_forward(dd, H, TRAIN_START, SEEDS_L1, device=DEVICE, tag='[lesson 1 recipe] ', checkpoint=CKPT)
 print(f'lesson 1 recipe: {time.time() - t0:.0f}s')
 
 rows = []
@@ -205,7 +210,7 @@ t0 = time.time()
 epochs_by_year, inner = {}, []
 for year in train.TEST_YEARS:
     e, curves, smoothed = train.choose_epochs(make_mlp(), dd, year, H, TRAIN_START, INNER_SEEDS, HP, DEVICE,
-                                              max_epochs=MAX_EPOCHS_INNER)
+                                              max_epochs=MAX_EPOCHS_INNER, checkpoint=CKPT)
     epochs_by_year[year] = e
     inner.append(curves.assign(test_year=year))
     print(f'{year}: {e} epochs')
@@ -227,7 +232,7 @@ fig.savefig(f'{OUT}/C_epoch_choice.png', dpi=120); plt.show()
 
 # %%
 t0 = time.time()
-wf_new = train.walk_forward_fixed(dd, H, TRAIN_START, SEEDS_NEW, epochs_by_year, HP, DEVICE, tag='[new recipe] ')
+wf_new = train.walk_forward_fixed(dd, H, TRAIN_START, SEEDS_NEW, epochs_by_year, HP, DEVICE, tag='[new recipe] ', checkpoint=CKPT)
 print(f'new recipe: {time.time() - t0:.0f}s')
 TEST = wf_new.test_days
 scores = {'mlp_lesson1': wf_l1.scores['mlp'], 'mlp_new': wf_new.scores['mlp'], 'ridge': wf_new.scores['ridge']}

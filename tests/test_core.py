@@ -123,3 +123,23 @@ def test_ale_2d_does_not_depend_on_feature_order_when_features_are_correlated():
         assert np.nanmax(np.abs(m_ab - m_ba.T)) < 1e-6             # symmetric function, symmetric map
     additive = lambda x: 2 * x[..., 0] + x[..., 1] ** 2
     assert np.nanmax(np.abs(probe.ale_2d(additive, X, 0, 1)[0])) < 1e-6
+
+
+def test_checkpoints_resume_without_retraining(small_market, tmp_path):
+    from nmg import models
+    prices, spells = small_market
+    panel = universe.build_top_n_panel(prices, spells, "2011-01-01", "2013-12-31", top_n=60, horizons=(5,))
+    dd = tensors.pack_panel(panel, tensors.add_inputs_and_target(panel, "fwd_5"))
+    hp = train.HP_LESSON1 | dict(batch_days=8)
+    make = lambda: models.MLP(dd.F, 8, 0.0)
+    kw = dict(test_years=(2013,), checkpoint=str(tmp_path))
+    a = train.walk_forward_fixed(dd, 5, "2011-01-01", [0, 1], {2013: 2}, hp, "cpu", make_model=make, **kw)
+    calls = []
+    real_fit = train.fit
+    train.fit = lambda *args, **kwargs: calls.append(1) or real_fit(*args, **kwargs)
+    try:
+        b = train.walk_forward_fixed(dd, 5, "2011-01-01", [0, 1], {2013: 2}, hp, "cpu", make_model=make, **kw)
+    finally:
+        train.fit = real_fit
+    assert calls == []                                             # nothing retrained
+    assert np.array_equal(np.nan_to_num(a.scores["mlp"]), np.nan_to_num(b.scores["mlp"]))

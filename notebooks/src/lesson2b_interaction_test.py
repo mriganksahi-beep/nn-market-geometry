@@ -12,7 +12,8 @@
 # has not seen. If it does, neural networks have found something about Indian large caps that a linear
 # model missed. If it does not, the interactions describe the networks, not the market.
 #
-# **Run time.** About 15 minutes on GPU, 25 on CPU. Dry run first, as always.
+# **Run time.** About 15 minutes on GPU, 25 on CPU. If Colab disconnects, reconnect and Run all again: trained networks
+# are saved to Drive as they finish, so the rerun picks up where it stopped.
 
 # %% [markdown]
 # **Correction (10 December 2026).** The first NSE run of this notebook used a version of the 2D interaction maps
@@ -88,6 +89,7 @@ PROJECT_DIR = f'{ROOT}/results' if DRY_RUN else f'{DATA}/nn-market-geometry'
 OUT = OUT or (f'{PROJECT_DIR}/lesson2b_dry_run' if DRY_RUN else f'{PROJECT_DIR}/lesson2b')
 CACHE = f'{ROOT}/.cache' if DRY_RUN else f'{PROJECT_DIR}/cache'
 os.makedirs(OUT, exist_ok=True)
+CKPT = f'{OUT}/checkpoints'      # every trained network is saved here; rerunning skips finished ones
 
 import time
 import numpy as np, pandas as pd, torch
@@ -121,7 +123,7 @@ print(f'{dd.D} days x {dd.nmax} slots x {dd.F} features ({time.time() - t0:.0f}s
 
 # %%
 t0 = time.time()
-wf = train.walk_forward_fixed(dd, H, TRAIN_START, SEEDS, EPOCHS, HP, DEVICE, test_years=tuple(range(2016, 2024)))
+wf = train.walk_forward_fixed(dd, H, TRAIN_START, SEEDS, EPOCHS, HP, DEVICE, test_years=tuple(range(2016, 2024)), checkpoint=CKPT)
 rng = np.random.default_rng(1)
 maps_by_year = {}
 for year in range(2016, 2024):
