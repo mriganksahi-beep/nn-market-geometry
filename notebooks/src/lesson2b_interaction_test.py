@@ -191,6 +191,7 @@ fig.tight_layout(); fig.savefig(f'{OUT}/cumulative_ic_difference.png', dpi=120);
 
 # %%
 p = primary.set_index('comparison').loc['ridge_plus_interactions − ridge']
+nothing_selected = chosen['pairs_selected'].sum() == 0      # then ridge + interactions IS ridge: there is nothing to test
 fmt = lambda x: f"{x['diff']:+.4f} [{x['ci_low']:+.4f}, {x['ci_high']:+.4f}]"
 mom_rev = 'mom_12_1 × rev_1w'
 sel_every_year = lambda name: all(name in s.split('; ') for s in chosen['pairs'])
@@ -198,19 +199,27 @@ sign_stable = coefs.groupby('pair')['coefficient'].apply(lambda c: (np.sign(c) =
 checks = []
 if not DRY_RUN:
     checks.append(('E1 momentum × last week\'s return selected in every test year', sel_every_year(mom_rev), ''))
-checks.append(('E2 every selected product term keeps its sign across years', bool(sign_stable.all()) if len(sign_stable) else False,
-               ', '.join(f'{k}: {"stable" if v else "flips"}' for k, v in sign_stable.items())))
-if not DRY_RUN:
+if len(sign_stable):
+    checks.append(('E2 every selected product term keeps its sign across years', bool(sign_stable.all()),
+                   ', '.join(f'{k}: {"stable" if v else "flips"}' for k, v in sign_stable.items())))
+if not DRY_RUN and not nothing_selected:
     checks.append(('E3 gain between 0 and +0.006, CI includes zero',
                    0 <= p['diff'] <= 0.006 and p['ci_low'] <= 0 <= p['ci_high'], fmt(p)))
 else:
     planted = f'{PLANTED_PAIR[0]} × {PLANTED_PAIR[1]}'
     checks.append(('E4 planted pair selected every year', sel_every_year(planted), ''))
     checks.append(('E4 ridge + interactions beats ridge (CI above 0)', p['ci_low'] > 0, fmt(p)))
-verdict = ('the interactions ADD predictive power out of sample' if p['ci_low'] > 0 else
-           'no evidence that the interactions add predictive power: they describe the networks, not (yet) the market')
+if nothing_selected:
+    verdict = ('NOT TESTED: no interaction passed the selection rule in any test year, so ridge + interactions is identical '
+               'to ridge (difference exactly zero by construction). E2 and E3 do not apply. See the secondary result.')
+elif p['ci_low'] > 0:
+    verdict = 'the interactions ADD predictive power out of sample'
+else:
+    verdict = 'no evidence that the interactions add predictive power: they describe the networks, not (yet) the market'
 check_lines = [f"{'HOLDS' if ok else 'FAILS'}  {name}  {('(' + detail + ')') if detail else ''}" for name, ok, detail in checks]
 check_lines.append(f'PRIMARY  {fmt(p)} → {verdict}')
+sec = secondary.iloc[0]
+check_lines.append(f"SECONDARY  lesson 2's original pairs added to ridge, 2016–2023 (partly in-sample): {fmt(sec)}")
 print('\n'.join(check_lines))
 
 chosen.to_csv(f'{OUT}/pairs_selected_by_year.csv', index=False)

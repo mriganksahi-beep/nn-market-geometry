@@ -1,48 +1,36 @@
 # Lesson 2b results: do the network's interactions predict? NSE data
 
-> **Superseded (10 December 2026).** The interaction pairs tested here were selected with 2D interaction maps that two independent code reviews found to be wrong for correlated features. The test is rerun with corrected maps; this first run is kept as a record. Its comparison of ridge with and without lesson 2's original pairs (secondary result) did not depend on the maps' strength calculation for its inputs, but the selection did.
+Rerun of commit `f8933f0` on 10 December 2026 (Colab, CPU), with the corrected interaction maps and the 0.15 strength bar fixed before the run.
 
-Run of commit `7945147` on 10 December 2026 (Colab, GPU). Top 100 Nifty 500 members by traded value, 5-day returns. For each test year 2018–2023, interactions were selected only from networks trained before that year (measured on the previous year's stocks) and given to ridge as products of centred ranks.
+**Answer: the primary test could not be performed, and the secondary test says no.**
 
-**Answer: no.** Ridge with the selected interactions ranks stocks exactly as well as ridge without them.
+## Primary: interactions chosen year by year without look-ahead
 
-## Interactions selected without look-ahead
+For every test year from 2018 to 2023, the selection rule (recurrence across the networks trained before that year, and strength of at least 0.15 cross-sectional SD) selected **no interaction**. Ridge "with interactions" was therefore identical to plain ridge in every year, and the difference in IC is zero by construction (0.0000, interval [0, 0]). This is not evidence either way: there was nothing to test. The notebook's first version printed "no evidence that the interactions add predictive power" here; that wording was misleading and has been corrected to report "not tested".
 
-| Test year | Networks used | Pairs selected |
+Expectations E1 (momentum × last week's return selected every year) and E2 (selected terms keep their sign) fail only because nothing was selected; E3 holds trivially. None of the three is informative in this run.
+
+| Daily 5-day IC, 2018–2023 (1,479 days) | Mean | 95% CI |
 |---|---|---|
-| 2018 | 2016–2018 | momentum × last week's return; volatility × 200-day average |
-| 2019 | 2016–2019 | momentum × last week's return; volatility × 200-day average |
-| 2020 | 2016–2020 | momentum × last week's return; volatility × 200-day average; momentum × volatility |
-| 2021 | 2016–2021 | momentum × last week's return; volatility × 200-day average; momentum × volatility |
-| 2022 | 2016–2022 | momentum × last week's return; momentum × volatility |
-| 2023 | 2016–2023 | momentum × last week's return; momentum × volatility; volatility × 200-day average |
-
-Momentum × last week's return was selected every year and ridge gave it a negative coefficient every year (−0.06 to −0.15), the same direction the networks learned. Volatility × 200-day average kept a positive sign. Momentum × volatility changed sign between years.
-
-## Predictive power, 2018–2023 (1,479 days)
-
-| Signal | Mean daily IC | 95% CI |
-|---|---|---|
-| Ridge + selected interactions | 0.043 | 0.013 to 0.071 |
-| Ridge | 0.043 | 0.013 to 0.073 |
+| Ridge (identical with and without interactions) | 0.043 | 0.013 to 0.073 |
 | Networks (5 per year) | 0.047 | 0.022 to 0.071 |
+| Networks − ridge | +0.004 | −0.005 to +0.012 |
 
-| Difference, identical days | Estimate | 95% CI |
+## Secondary: lesson 2's original three interactions added to ridge (partly in-sample)
+
+The three pairs that lesson 2's first run reported (momentum × 200-day average, momentum × last week's return, momentum × volatility), added to ridge as products of centred ranks for every test year 2016–2023:
+
+| | Difference in daily IC | 95% CI |
 |---|---|---|
-| Ridge + interactions − ridge (primary) | −0.0003 | −0.004 to +0.004 |
-| Networks − ridge | +0.004 | −0.005 to +0.013 |
-| Ridge + lesson 2's three pairs − ridge, 2016–2023 (partly in-sample) | −0.001 | −0.004 to +0.001 |
+| Ridge + the three pairs − ridge | −0.001 | −0.004 to +0.001 |
 
-## Expectations
-
-| | Result |
-|---|---|
-| E1. Momentum × last week's return selected every year | Holds |
-| E2. Every product term keeps its sign | Fails: momentum × volatility flips |
-| E3. Gain between 0 and +0.006, CI includes zero | Fails on the point estimate (−0.0003); the CI does include zero, so the substance (no measurable gain) holds |
+These pairs were chosen with networks trained up to 2022, which can only flatter them, and they include the most consistent interaction the networks express (momentum × last week's return, consistent in all 8 years). They still add nothing.
 
 ## Reading
 
-The interactions the networks express every year carry no measurable information about future returns that ridge lacks. Even lesson 2's three pairs, chosen partly with hindsight, add nothing. The most stable of them (buy pullbacks in long-term winners) has a consistent direction but is too small to improve rankings out of sample.
+Neural networks trained on ten features of each stock express a few very consistent but small interactions, none large enough to pass a rule fixed in advance. Given to a linear model, even the most consistent of them, selected with hindsight, does not improve out-of-sample ranking. Together with lessons 1 and 2: for India's 100 most liquid stocks, a straight line captures what these ten features know about next week's relative returns.
 
-Taken with lessons 1 and 2: for the 100 most liquid Indian stocks, ten features describing each stock on its own contain predictive information that a linear model already captures. A network's extra flexibility, whether used for curves or for interactions, finds nothing more. If neural networks are to add anything here, it must come from information a single stock's own features do not contain: its peers, its recent path, and its position relative to long-run anchors. That is what lessons 3–7 test.
+## First run, superseded (kept for the record)
+
+The first run used interaction maps later found to be wrong for correlated features, and a strength bar of 0.10. It selected two or three pairs each year; ridge with them changed IC by −0.0003 (95% CI −0.004 to +0.004).
+
