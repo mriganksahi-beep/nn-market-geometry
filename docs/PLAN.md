@@ -68,3 +68,4 @@ Different losses weight different stocks and days, so comparing them asks where 
 ## Changes
 
 - **9 December 2026 (lesson 2, before its NSE run).** The rule for reading interactions out of a network requires a minimum size (0.10 cross-sectional SD) as well as recurrence across years. On synthetic data with one planted interaction, recurrence alone passed 33 of 45 pairs. The training recipe for lessons 3–7 is decided by lesson 2's pre-registered rule.
+- **10 December 2026 (lesson 2 NSE run).** By the pre-registered rule, the training recipe for lessons 3–7 is: number of epochs chosen per test year by averaging validation curves over three inner blocks × two seeds (searched up to 30 epochs), then 20 networks trained for that many epochs and averaged. Probes use ALE; patterns read from networks must recur (leave-one-year-out correlation ≥ 0.5, at least 6 of 8 years) and reach 0.10 cross-sectional SD.
