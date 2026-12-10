@@ -35,10 +35,11 @@
 #   by positive correlation. Rebuilt at least every 5 sessions and whenever the universe changes, from data up to
 #   the rebuild day.
 # - **Peer move** `peer_W`: the weighted average of the peers' `z5`. **Dislocation** `disloc_W` = `z5` − `peer_W`.
-# - **Migration:** 1 − overlap (Jaccard) of the 3-month and 3-year peer sets. **Twist:** the average fall in
+# - **Migration:** 1 − overlap (Jaccard) of the 3-month and 3-year peer sets, both chosen from the stocks placed in both windows
+#   (so a recent listing, which can only be a 3-month peer, cannot inflate it). **Twist:** the average fall in
 #   correlation with 3-year peers, from the 3-year to the 3-month window.
 # - **Compression:** the average correlation of *raw* returns across the universe over 3 months, and the same
-#   standardised against its trailing two years.
+#   standardised against its values over the trailing 500 sessions.
 # - Target and test years as before: Gaussian-ranked 5-day return entered at the close of t+1; IC over 2016–2023.
 #
 # **Primary questions** (decided by the rule shown; nothing else is a primary result):
@@ -46,15 +47,15 @@
 # | | Question | Decided yes only if |
 # |---|---|---|
 # | **P1** | Rung-1 verdict: does the geometry add information beyond the ten features? Ridge with six geometry inputs against ridge without, same walk-forward as lessons 1–2 | the 95% CI of the daily IC difference is above zero |
-# | **P2** | The core idea: does dislocation revert more when a stock's neighbourhood is stable? IC of reversing 1-year dislocation among the third of stocks with the *least* migration, minus the same among the third with the *most*, each day | the 95% CI of the difference is above zero |
+# | **P2** | The core idea: does dislocation revert more when a stock's neighbourhood is stable? IC of reversing 1-year dislocation among the third of stocks with the *least* migration, minus the same among the third with the *most*, each day (ties in migration broken at random) | the 95% CI of the difference is above zero |
 #
 # **Secondary questions** (reported in full, read with caution: several tests):
 #
 # | | Question | Measure |
 # |---|---|---|
-# | S1 | Do peers beat the stock's own past? | IC of −`disloc_250` minus IC of −`z5` |
+# | S1 | Do peers beat the stock's own past? | IC of −`disloc_250` minus IC of −`z5`, same stocks each day |
 # | S2 | Do stocks catch up with their peers? | IC of `peer_250` |
-# | S3 | Which anchor? | IC of −`disloc_750` minus IC of −`disloc_63` |
+# | S3 | Which anchor? | IC of −`disloc_750` minus IC of −`disloc_63`, same stocks each day |
 # | S4 | Does reversal depend on market compression? | IC of −`disloc_250` on days with compression above vs below its own two-year norm (descriptive) |
 #
 # **What P1 can detect.** In the dry run, geometry that truly added about +0.012 IC was *not* detected at 95%
@@ -65,6 +66,10 @@
 # P2 genuinely uncertain; S1 a positive difference (research on US stocks finds industry-relative reversal
 # stronger than raw reversal); S2 near zero (lead–lag mostly runs from large to small stocks, and these are all
 # large); S3 the 3-month anchor is the noisiest.
+#
+# **Corrections after independent review (10 December 2026, before any NSE run):** migration now compares peer sets
+# drawn from the same candidates; P2 breaks ties at random; S1 and S3 compare signals on the same stocks; compression
+# is standardised over 500 sessions; nothing from 2024 onward is printed; the geometry cache is keyed to the code.
 #
 # **The lens** (descriptive, all data up to 2023): what the main statistical factors of the market are and how
 # stable they are; a 2D map of the sphere; whether correlation peers recover NSE industries (expected: at least
@@ -109,12 +114,13 @@ OUT = OUT or (f'{PROJECT_DIR}/lesson3_dry_run' if DRY_RUN else f'{PROJECT_DIR}/l
 CACHE = f'{ROOT}/.cache' if DRY_RUN else f'{PROJECT_DIR}/cache'
 os.makedirs(OUT, exist_ok=True)
 
-import time
+import time, hashlib, inspect, json
 import numpy as np, pandas as pd
 import matplotlib.pyplot as plt
 from IPython.display import display
 from imvf.research.models import RIDGE_ALPHAS, cross_sectional_ranks
 from imvf.research.metrics import block_bootstrap_ci
+from imvf.research.panel import DEV_END
 from nmg import universe, tensors, metrics, train, evaluate, interactions, geometry
 
 COMMIT = subprocess.run(['git', '-C', ROOT, 'rev-parse', '--short', 'HEAD'], capture_output=True, text=True).stdout.strip()
@@ -135,9 +141,10 @@ panel = universe.load_or_build_panel(CACHE, DRY_RUN, start=TRAIN_START, top_n=TO
 ret = geometry.build_returns(prices, spells, panel['stock_id'].unique())
 print(f'panel {len(panel):,} stock-days; returns for {len(ret.stocks)} stocks over {len(ret.sessions)} sessions '
       f'({ret.sessions[0].date()} → {ret.sessions[-1].date()}); {time.time() - t0:.0f}s')
-zs = ret.z5[ret.sessions.year >= 2011]
+dev = (ret.sessions.year >= 2011) & (ret.sessions <= pd.Timestamp(DEV_END))   # never look at 2024+ (sealed)
+zs = ret.z5[dev]
 print(f'own move z5: mean {np.nanmean(zs):+.3f}, sd {np.nanstd(zs):.3f} (should be near 0 and near 1); '
-      f'median beta {np.nanmedian(ret.beta[ret.sessions.year >= 2011]):.2f}')
+      f'median beta {np.nanmedian(ret.beta[dev]):.2f}')
 
 # %% [markdown]
 # ## 2. Why an angle is a correlation
@@ -164,11 +171,16 @@ print(f'{ret.stocks[a]} and {ret.stocks[b]}, 250 days to {ret.sessions[t].date()
 # %% [markdown]
 # ## 3. The anchor graphs, and the daily geometry features
 #
-# Built once and cached; later lessons reuse them.
+# Built once and cached; later lessons reuse them. The cache file name includes a fingerprint of the geometry code and
+# settings, so any change to either builds the features afresh.
 
 # %%
 t0 = time.time()
-gpath = f"{CACHE}/geometry_{'synthetic-' + SYNTH if DRY_RUN else 'nse'}_top{TOP_N}_k{geometry.K}_every{geometry.EVERY}.parquet"
+GEO_SETTINGS = {'windows': geometry.WINDOWS, 'k': geometry.K, 'every': geometry.EVERY, 'min_cover': geometry.MIN_COVER,
+                'beta': geometry.BETA_WIN, 'vol': geometry.VOL_WIN, 'panel': [str(panel['date'].min()), str(panel['date'].max()), len(panel)],
+                'stocks': len(ret.stocks), 'sessions': [str(ret.sessions[0]), str(ret.sessions[-1]), len(ret.sessions)]}
+key = hashlib.sha1((json.dumps(GEO_SETTINGS, default=str) + inspect.getsource(geometry)).encode()).hexdigest()[:10]
+gpath = f"{CACHE}/geometry_{'synthetic-' + SYNTH if DRY_RUN else 'nse'}_top{TOP_N}_{key}.parquet"   # any change of code or settings -> new file
 if os.path.exists(gpath):
     geo = pd.read_parquet(gpath)
     print(f'geometry loaded from cache: {gpath}')
@@ -358,16 +370,19 @@ print('Geometry coefficients by test year (sign and stability matter more than s
 
 # %% [markdown]
 # ### P2. Does dislocation revert more when a stock's neighbourhood is stable?
-# Each day, stocks are split into thirds by migration. The IC of reversing 1-year dislocation is measured within
-# the least-migrating third and within the most-migrating third, and the two are compared day by day.
+# Each day, stocks are split into thirds by migration (ties broken at random). The IC of reversing 1-year dislocation
+# is measured within the least-migrating third and within the most-migrating third, and the two are compared day by day.
 
 # %%
 mig = dd.pack(panel['migration'].to_numpy())
 q = np.full(mig.shape, np.nan)
-for d in range(dd.D):
+tiebreak = np.random.default_rng(0)                            # migration takes few distinct values: break ties at random,
+for d in range(dd.D):                                          # not by ticker order (fixed seed, so the run is reproducible)
     m = np.isfinite(mig[d])
     if m.sum() >= 30:
-        q[d, m] = pd.qcut(pd.Series(mig[d, m]).rank(method='first'), 3, labels=False).to_numpy()
+        order = np.lexsort((tiebreak.random(m.sum()), mig[d, m]))
+        third = np.empty(m.sum()); third[order] = np.floor(3 * np.arange(m.sum()) / m.sum())
+        q[d, m] = third
 s_disloc = scores['disloc_reversal_250 (-disloc_250)']
 ic_low = metrics.daily_ic(s_disloc, dd.Y, dd.labelled & (q == 0), dd.sessions, days=TEST, min_names=25)
 ic_high = metrics.daily_ic(s_disloc, dd.Y, dd.labelled & (q == 2), dd.sessions, days=TEST, min_names=25)
@@ -380,14 +395,22 @@ display(pd.DataFrame([p2]))
 
 # %% [markdown]
 # ### Secondary questions
+# S1 and S3 compare two signals on exactly the same stocks each day (a signal needing a longer history would otherwise
+# be scored on a different, older set of stocks).
 
 # %%
-s1 = evaluate.compare(dd, scores, 'disloc_reversal_250 (-disloc_250)', 'own_reversal (-z5)', TEST)
+def same_stocks(a, b):
+    # compare two signals on exactly the same stocks each day: where either is missing, both are dropped
+    both = np.isfinite(scores[a]) & np.isfinite(scores[b])
+    return {a: np.where(both, scores[a], np.nan), b: np.where(both, scores[b], np.nan)}
+s1 = evaluate.compare(dd, same_stocks('disloc_reversal_250 (-disloc_250)', 'own_reversal (-z5)'),
+                      'disloc_reversal_250 (-disloc_250)', 'own_reversal (-z5)', TEST)
 s2 = evaluate.summarize(dd, scores, 'peer_move_250', TEST)
-s3 = evaluate.compare(dd, scores, 'disloc_reversal_750 (-disloc_750)', 'disloc_reversal_63 (-disloc_63)', TEST)
+s3 = evaluate.compare(dd, same_stocks('disloc_reversal_750 (-disloc_750)', 'disloc_reversal_63 (-disloc_63)'),
+                      'disloc_reversal_750 (-disloc_750)', 'disloc_reversal_63 (-disloc_63)', TEST)
 czd = panel.groupby('date')['compression_z'].first().reindex(dd.sessions[TEST])
 ic_d = evaluate.ic_series(dd, s_disloc, TEST)
-s4 = {g: block_bootstrap_ci(ic_d[sel].dropna(), block=20) for g, sel in
+s4 = {g: block_bootstrap_ci(ic_d[sel].dropna()) for g, sel in
       [('compressed (above norm)', czd > 0), ('dispersed (below norm)', czd <= 0)]}
 display(pd.DataFrame([s1, s3]))
 print(f"S2 peer move IC {s2['mean_ic']:+.4f} [{s2['ci_low']:+.4f}, {s2['ci_high']:+.4f}]")
@@ -427,7 +450,9 @@ migrations.to_csv(f'{OUT}/lens_migrations.csv', index=False)
 cover.to_csv(f'{OUT}/feature_coverage.csv')
 config = {'lesson': 3, 'commit': COMMIT, 'dry_run': DRY_RUN, 'horizon': H, 'windows': geometry.WINDOWS, 'k': geometry.K,
           'rebuild_every': geometry.EVERY, 'min_cover': geometry.MIN_COVER, 'beta_window': geometry.BETA_WIN, 'vol_window': geometry.VOL_WIN}
-log_rows = pd.concat([single, pd.DataFrame([evaluate.summarize(dd, scores, s, TEST) for s in ('ridge_plus_geometry', 'ridge')])])
+tests_as_rows = pd.DataFrame([{'signal': f'{q} difference: {r["comparison"]}', 'mean_ic': r['diff'], 'ci_low': r['ci_low'],
+                                'ci_high': r['ci_high'], 'days': r['days']} for q, r in [('P1', p1), ('P2', p2), ('S1', s1), ('S3', s3)]])
+log_rows = pd.concat([single, pd.DataFrame([evaluate.summarize(dd, scores, s, TEST) for s in ('ridge_plus_geometry', 'ridge')]), tests_as_rows])
 evaluate.log_trials(f'{PROJECT_DIR}/trial_log.csv', 3, log_rows, config, note='DRY RUN (synthetic sectors)' if DRY_RUN else '')
 with open(f'{OUT}/RESULTS.md', 'w') as fh:
     fh.write(f'# Lesson 3 results ({"dry run, synthetic market with sectors" if DRY_RUN else "NSE data"})\n\n')

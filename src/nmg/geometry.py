@@ -11,10 +11,11 @@ an "anchor graph". From the graphs and the latest week's moves come the quantiti
     z5            the stock's own move: 5-day residual return, scaled by its usual daily residual volatility
     peer_W        its peers' move: the correlation-weighted average z5 of its 15 peers at anchor W
     disloc_W      dislocation: z5 - peer_W (the stock's move relative to where its peers went)
-    migration     how much its 3-month peer group differs from its 3-year one (1 - Jaccard overlap)
+    migration     how much its 3-month peer group differs from its 3-year one (1 - Jaccard overlap), both chosen
+                  from the stocks placed in both windows
     twist         how much less it now moves with its 3-year peers (mean over them of rho_750 - rho_63)
     compression   average correlation of raw returns across the universe over 3 months (one number a day),
-                  and compression_z, that number against its own trailing two years
+                  and compression_z, that number against its own values over the trailing 500 sessions (~2 years)
 
 Timing. Everything for day t uses returns up to and including day t, known at t's close. The forward
 return being predicted is entered at the close of t+1 (see imvf.research.labels), so nothing overlaps.
@@ -82,8 +83,9 @@ def build_returns(prices: pd.DataFrame, spells: pd.DataFrame, stocks) -> Returns
     sigma = pd.DataFrame(e).rolling(VOL_WIN, min_periods=int(np.ceil(MIN_COVER * VOL_WIN))).std().to_numpy()
     s5r = pd.DataFrame(R).rolling(5, min_periods=4).sum().to_numpy()
     s5m = pd.DataFrame(Mm).rolling(5, min_periods=4).sum().to_numpy()
+    n5 = pd.DataFrame(~np.isnan(R)).rolling(5, min_periods=1).sum().to_numpy()      # 4 or 5 days summed
     with np.errstate(invalid="ignore", divide="ignore"):
-        z5 = (s5r - beta * s5m) / (sigma * np.sqrt(5))
+        z5 = (s5r - beta * s5m) / (sigma * np.sqrt(n5))
     return Returns(sessions, stocks, R, m, beta, sigma, z5)
 
 
@@ -143,7 +145,7 @@ FEATURES = ["z5"] + [f"peer_{W}" for W in WINDOWS] + [f"disloc_{W}" for W in WIN
 
 
 def build_geometry(panel: pd.DataFrame, ret: Returns, windows=WINDOWS, k: int = K, every: int = EVERY,
-                   comp_history: int = 100, verbose: bool = True) -> pd.DataFrame:
+                   comp_sessions: int = 500, verbose: bool = True) -> pd.DataFrame:
     """Geometry features for every (date, stock_id) row of ``panel``.
 
     Peers are drawn from the stocks in the panel's universe on the rebuild day. Returns a DataFrame with
@@ -172,20 +174,29 @@ def build_geometry(panel: pd.DataFrame, ret: Returns, windows=WINDOWS, k: int = 
             mig, twi = {}, {}
             if windows[0] in graph and windows[-1] in graph:
                 gs, gl = graph[windows[0]], graph[windows[-1]]
+                # Migration compares peer sets drawn from the SAME candidates: stocks placed in both windows.
+                # Otherwise a recent listing could be a 3-month peer but never a 3-year one, and migration
+                # would rise merely because a stock's sector had new listings.
+                common = np.array(sorted(set(gs["pos"]) & set(gl["pos"])))
+                if len(common) > k:
+                    ps, pl = [gs["pos"][c] for c in common], [gl["pos"][c] for c in common]
+                    ns, _ = neighbours(gs["rho"][np.ix_(ps, ps)], k)
+                    nl, _ = neighbours(gl["rho"][np.ix_(pl, pl)], k)
+                    for i, c in enumerate(common):
+                        a, b = set(common[ns[i]]), set(common[nl[i]])
+                        mig[c] = 1 - len(a & b) / len(a | b)
                 for c in set(gs["pos"]) & set(gl["pos"]):
-                    a, b = set(gs["nbr"][gs["pos"][c]]), set(gl["nbr"][gl["pos"][c]])
-                    mig[c] = 1 - len(a & b) / len(a | b)
                     lp = [j for j in gl["nbr"][gl["pos"][c]] if j in gs["pos"]]
                     if lp:
                         twi[c] = float(np.mean([gl["rho"][gl["pos"][c], gl["pos"][j]] - gs["rho"][gs["pos"][c], gs["pos"][j]] for j in lp]))
             graph["migration"], graph["twist"] = mig, twi
             cols_raw, rho_raw = window_correlation(ret, t, windows[0], universe, residual=False)
             comp = rho_raw[np.triu_indices(len(cols_raw), 1)].mean() if len(cols_raw) > 1 else np.nan
-            comp_hist.append(comp)
-            hist = np.array(comp_hist[-comp_history:])
-            hist = hist[np.isfinite(hist)]
+            comp_hist.append((t, comp))
+            hist = np.array([v for (tt, v) in comp_hist if t - tt < comp_sessions and np.isfinite(v)])
             graph["compression"] = comp
-            graph["compression_z"] = (comp - hist.mean()) / hist.std() if len(hist) >= comp_history // 2 and hist.std() > 0 else np.nan
+            enough = len(hist) >= 0.5 * comp_sessions / every
+            graph["compression_z"] = (comp - hist.mean()) / hist.std() if enough and hist.std() > 0 else np.nan
             last_rebuild, last_universe = t, universe
             n_rebuilds += 1
         z = ret.z5[t]
@@ -229,7 +240,8 @@ def same_industry_share(panel: pd.DataFrame, ret: Returns, industry: pd.Series, 
         idx, _ = neighbours(rho, k)
         lab = industry.reindex(ret.stocks[cols]).to_numpy()
         known = pd.notna(lab)
-        same = np.array([np.mean(lab[idx[i]] == lab[i]) for i in range(len(cols)) if known[i]])
+        same = np.array([np.mean(lab[idx[i]][known[idx[i]]] == lab[i]) for i in range(len(cols))
+                         if known[i] and known[idx[i]].any()])          # among labelled peers, like the chance baseline
         counts = pd.Series(lab[known]).value_counts()
         n = known.sum()
         chance = float(((counts * (counts - 1)) / (n * (n - 1))).sum())   # a random other stock shares the label

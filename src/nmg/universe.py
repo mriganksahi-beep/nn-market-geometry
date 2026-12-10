@@ -185,7 +185,7 @@ def load_industries() -> pd.Series:
 
     These are today's labels. They are used only to *name* groups in descriptive plots and checks,
     never as a model input, so they cannot leak information into any prediction. Stocks that have
-    left the index since are labelled 'Not in current list'.
+    left the index since have no label (NaN) and are left out of industry comparisons.
     """
     c = pd.read_csv(REPO_ROOT / "data/reference/nifty500_constituents_2026-12-04.csv")
     return c.set_index("Symbol")["Industry"].rename("industry")
