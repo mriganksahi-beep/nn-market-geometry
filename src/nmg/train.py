@@ -57,6 +57,8 @@ def train_network(make_model, dd: DayData, train_days, val_days, seed: int, hp: 
             opt.zero_grad()
             loss.backward()
             opt.step()
+        if epoch == 0:
+            first_state = {k: v.detach().clone() for k, v in model.state_dict().items()}
         tr_ic = mean_ic(dd, monitor, predict(model, dd, monitor, device))
         va_ic = mean_ic(dd, val_days, predict(model, dd, val_days, device))
         history.append((epoch, tr_ic, va_ic))
@@ -68,7 +70,15 @@ def train_network(make_model, dd: DayData, train_days, val_days, seed: int, hp: 
             if wait >= hp["patience"]:
                 break
     model.load_state_dict(best_state)
+    model.first_epoch_state = first_state          # kept for lesson 2's paired test of early stopping
+    _check_finite(model)
     return model, pd.DataFrame(history, columns=["epoch", "train_ic", "val_ic"])
+
+
+def _check_finite(model):
+    """A network whose weights became NaN would silently drop out of an ensemble average; fail loudly instead."""
+    if not all(torch.isfinite(p).all() for p in model.parameters()):
+        raise FloatingPointError("network weights are not finite (training diverged)")
 
 
 def ridge_fit(dd: DayData, train_days, val_days, alphas=RIDGE_ALPHAS):
@@ -187,6 +197,7 @@ def fit(make_model, dd: DayData, train_days, seed: int, hp: dict, device: str, e
                     break
     if early_stop:
         model.load_state_dict(best_state)
+    _check_finite(model)
     return model, pd.DataFrame(history, columns=["epoch", "train_ic", "val_ic"])
 
 

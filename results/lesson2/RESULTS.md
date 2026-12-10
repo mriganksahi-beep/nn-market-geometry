@@ -1,5 +1,7 @@
 # Lesson 2 results: training discipline, NSE data
 
+> **Superseded in part (10 December 2026).** Two independent code reviews found that the 2D interaction maps used in Part E were wrong when the two features are correlated, and that Part B compared a difference between epochs with the uncertainty of a level. Parts A, C and D are unaffected; the IC results are unaffected. Part E (which interactions recur) and Part B's statistic are superseded by the rerun with the corrected code. Kept here as the record of the first run.
+
 Run of commit `67aa0f1` on 10 December 2026 (Colab, GPU). Top 100 Nifty 500 members by traded value, 5-day returns, test years 2016–2023 (1,974 days). All six pre-registered expectations held, and the pre-registered decision rule adopts the new training recipe for lessons 3–7.
 
 ## A. Overfitting on purpose (model for 2019, validation block only)

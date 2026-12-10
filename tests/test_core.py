@@ -107,3 +107,19 @@ def test_epoch_choice_uses_only_blocks_before_the_test_year(small_market):
     for blk in (2013, 2012):                              # every inner block ends before its own year starts
         _, va, _ = train.fold_days(dd, blk, 5, "2011-01-01")
         assert dd.sessions[va].max() < pd.Timestamp(f"{blk}-01-01")
+
+
+def test_ale_2d_does_not_depend_on_feature_order_when_features_are_correlated():
+    from scipy.stats import rankdata
+    from nmg import probe
+    rng = np.random.default_rng(0)
+    n = 20000
+    z = rng.normal(size=n)
+    a, b = z, 0.8 * z + 0.6 * rng.normal(size=n)                    # correlation about 0.8
+    X = np.c_[rankdata(a) / n - 0.5, rankdata(b) / n - 0.5].astype("float32")
+    for f in (lambda x: 3 * x[..., 0] * x[..., 1], lambda x: np.maximum(x[..., 0] + x[..., 1], 0)):
+        m_ab, _ = probe.ale_2d(f, X, 0, 1)
+        m_ba, _ = probe.ale_2d(f, X, 1, 0)
+        assert np.nanmax(np.abs(m_ab - m_ba.T)) < 1e-6             # symmetric function, symmetric map
+    additive = lambda x: 2 * x[..., 0] + x[..., 1] ** 2
+    assert np.nanmax(np.abs(probe.ale_2d(additive, X, 0, 1)[0])) < 1e-6

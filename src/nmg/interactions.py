@@ -17,7 +17,7 @@ from nmg.probe import Ensemble, ale_2d, stability
 from nmg.tensors import DayData
 from nmg.train import mean_ic
 
-RULE = dict(min_loo_corr=0.5, min_share_agree=0.75, min_strength=0.10)
+RULE = dict(min_loo_corr=0.5, min_share_agree=0.75, min_strength=0.15)   # bar recalibrated after the ALE correction
 
 
 def maps_for_models(models, dd: DayData, rows: np.ndarray, ref_days, device: str, n_features: int):

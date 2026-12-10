@@ -26,19 +26,27 @@
 # | Part | What | Rule |
 # |---|---|---|
 # | A | Overfitting on purpose | One fold (test year 2019), training and validation days only. Three settings, 3 seeds, 40 epochs each: *no brakes* (64 neurons, no dropout, no weight decay), *lesson 1* (32, dropout 0.2, weight decay 1e-3), *heavy brakes* (32, dropout 0.5, weight decay 1e-2) |
-# | B | How noisy is validation IC? | Lesson 1's recipe rerun (5 seeds, early stopping). For each network: the gain early stopping claims (best validation IC − validation IC after epoch 1), against the standard error of a 126-day mean IC (block bootstrap, 10-day blocks) |
+# | B | How noisy is validation IC? | Lesson 1's recipe rerun (5 seeds, early stopping). For each network: the gain early stopping claims (best validation IC − validation IC after epoch 1), tested as a paired difference on the same validation days (block bootstrap, 10-day blocks)* |
 # | C | A better recipe | Epochs chosen per test year by averaging validation curves over 3 inner blocks (the validation blocks before the test year and the two years before it) × 2 seeds, smoothed over 3 epochs; then 20 networks trained for exactly that many epochs, averaged. Same training days as lesson 1 |
 # | D | Honest probes | Accumulated local effects (ALE) for each feature against lesson 1's median probe, on the last test year's real stocks |
-# | E | Which interactions recur? | 2D ALE for all 45 feature pairs, for each of the 160 networks of Part C (8 years × 20 seeds). A pair **recurs** if its yearly maps agree with the other years' average (mean leave-one-year-out correlation ≥ 0.5, agreement in at least 6 of 8 years) **and** it is large enough to matter (strength ≥ 0.10 cross-sectional SD)* |
+# | E | Which interactions recur? | 2D ALE for all 45 feature pairs, for each of the 160 networks of Part C (8 years × 20 seeds). A pair **recurs** if its yearly maps agree with the other years' average (mean leave-one-year-out correlation ≥ 0.5, agreement in at least 6 of 8 years) **and** it is large enough to matter (strength ≥ 0.15 cross-sectional SD)* |
 #
-# \* The strength bar was added after the synthetic dry run and before any NSE run. On synthetic data with one
+# \* **Corrections after independent code review (10 December 2026), before this notebook's second NSE run.**
+# Two reviewers found that the first version of the 2D ALE maps (Part E) was wrong when the two features are
+# correlated: the map depended on the order the features were listed and overstated strength. It now follows
+# Apley and Zhu exactly (see `nmg.probe.ale_2d`). One reviewer found that Part B compared a *difference* between
+# two epochs with the uncertainty of a *level*; it now tests the difference itself, on the same days. The
+# strength bar was checked again on synthetic data with the corrected maps before the rerun: two artefact pairs
+# then reached 0.106 and 0.116 against 0.26 for the planted pair, so the bar was raised from 0.10 to 0.15.
+#
+# The strength bar was first added after the synthetic dry run and before any NSE run. On synthetic data with one
 # planted interaction, shape agreement alone passed 33 of 45 pairs: networks draw small, consistent interaction-like
 # shapes every year because of how they are built, not because of the data. The planted pair had strength 0.25;
 # the largest artefact 0.09.
 #
 # Expectations:
 # 1. **E1 (A).** At the final epoch, *no brakes* has the largest gap between training and validation IC and *heavy brakes* the smallest.
-# 2. **E2 (B).** In most networks, the gain early stopping claims is smaller than two standard errors: the choice is not distinguishable from noise.
+# 2. **E2 (B).** In most networks, the paired 95% CI of the gain early stopping claims includes zero: the choice is not distinguishable from noise.
 # 3. **E3 (C).** The new recipe's test IC differs from lesson 1's by less than 0.01, and the CI of the difference includes zero. Better training discipline should make results more reliable, not higher.
 # 4. **E4 (C).** Two independent ensembles agree more as they grow: the day-by-day correlation between the scores of two disjoint ensembles rises from size 1 to size 10.
 # 5. **E5 (D).** ALE and the median probe agree closely for momentum and weekly reversal, and differ more for illiquidity and traded value.
@@ -152,10 +160,10 @@ display(gap.loc[list(SETTINGS)])
 # %% [markdown]
 # ## Part B. How noisy is the validation IC that early stopping relies on?
 #
-# Lesson 1's recipe is rerun exactly (5 seeds, early stopping on one 126-day block). For every network
-# we compare the improvement early stopping "found" with the uncertainty of the yardstick itself: the
-# standard error of a mean IC over 126 days. If the improvement is smaller than about two standard
-# errors, the chosen epoch is not distinguishable from any other.
+# Lesson 1's recipe is rerun exactly (5 seeds, early stopping on one 126-day block). For every network we
+# ask whether the epoch early stopping kept is really better than the first epoch: we score both versions of
+# the network on the same 126 validation days and bootstrap the day-by-day difference. If its 95% interval
+# includes zero, the chosen epoch is not distinguishable from the first.
 
 # %%
 t0 = time.time()
@@ -165,16 +173,21 @@ print(f'lesson 1 recipe: {time.time() - t0:.0f}s')
 rows = []
 for (year, seed), model in wf_l1.models.items():
     _, va, _ = train.fold_days(dd, year, H, TRAIN_START)
-    ic = metrics.daily_ic(dd.fill(va, train.predict(model, dd, va, DEVICE)), dd.Y, dd.labelled, dd.sessions, days=va)
-    est, lo, hi = block_bootstrap_ci(ic, block=10)
+    first = models.MLP(F, HP['hidden'], HP['dropout']).to(DEVICE)
+    first.load_state_dict(model.first_epoch_state)
+    ic = lambda m: metrics.daily_ic(dd.fill(va, train.predict(m, dd, va, DEVICE)), dd.Y, dd.labelled, dd.sessions, days=va)
+    ic_best, ic_first = ic(model), ic(first)
+    gain, g_lo, g_hi = block_bootstrap_ci((ic_best - ic_first).dropna(), block=10)   # paired: same days, two epochs
+    _, lo, hi = block_bootstrap_ci(ic_best, block=10)
     h = wf_l1.histories[(wf_l1.histories['test_year'] == year) & (wf_l1.histories['seed'] == seed)]
-    rows.append({'test_year': year, 'seed': seed, 'claimed_gain': h['val_ic'].max() - h['val_ic'].iloc[0],
-                 'se_126d': (hi - lo) / (2 * 1.96), 'best_epoch': int(h['val_ic'].idxmax() - h.index[0] + 1)})
+    rows.append({'test_year': year, 'seed': seed, 'claimed_gain': gain, 'gain_ci_low': g_lo, 'gain_ci_high': g_hi,
+                 'se_126d_level': (hi - lo) / (2 * 1.96), 'best_epoch': int(h['val_ic'].idxmax() - h.index[0] + 1)})
 noise = pd.DataFrame(rows)
-noise['gain_over_2se'] = noise['claimed_gain'] > 2 * noise['se_126d']
-print(f"median claimed gain {noise['claimed_gain'].median():.4f} | median standard error of a 126-day IC "
-      f"{noise['se_126d'].median():.4f} | gain larger than 2 SE in {noise['gain_over_2se'].mean():.0%} of networks")
-display(noise.groupby('test_year')[['claimed_gain', 'se_126d', 'best_epoch']].agg(['mean', 'min', 'max']).round(3))
+noise['gain_significant'] = noise['gain_ci_low'] > 0      # paired test: is the best epoch really better than the first?
+print(f"median claimed gain {noise['claimed_gain'].median():.4f} | paired 95% CI excludes zero in "
+      f"{noise['gain_significant'].mean():.0%} of {len(noise)} networks | (for scale: median SE of a 126-day IC level "
+      f"{noise['se_126d_level'].median():.4f})")
+display(noise.groupby('test_year')[['claimed_gain', 'gain_ci_low', 'gain_ci_high', 'best_epoch']].agg(['mean', 'min', 'max']).round(3))
 
 # %% [markdown]
 # ## Part C. A better recipe: more evidence for the epoch count, more networks in the average
@@ -285,7 +298,7 @@ for j, ax in enumerate(axes.ravel()):
     edges, ale = probe.ale_1d(f_net, rows_last, j)
     med = probe.median_probe(f_net, F, j, edges)
     lin_e, lin = probe.ale_1d(f_lin, rows_last, j)
-    gaps[FEATURES[j]] = float(np.sqrt(np.mean((ale - med) ** 2)) / max(np.ptp(ale), np.ptp(med), 1e-9))
+    gaps[FEATURES[j]] = float(np.sqrt(np.mean(((ale - ale.mean()) - (med - med.mean())) ** 2)) / max(np.ptp(ale), np.ptp(med), 1e-9))
     ax.plot(edges + 0.5, ale, label='network, ALE (real stocks)')
     ax.plot(edges + 0.5, med, ':', label='network, median probe')
     ax.plot(lin_e + 0.5, lin, '--', color='grey', label='ridge')
@@ -326,7 +339,7 @@ print(f'Part E maps: {time.time() - t0:.0f}s')
 
 stab = pd.DataFrame([{'pair': f'{FEATURES[a]} × {FEATURES[b]}', **probe.stability(np.stack(maps[(a, b)]))}
                      for a, b in PAIRS])
-STRENGTH_BAR = 0.10
+STRENGTH_BAR = 0.15
 stab['recurs'] = (stab['loo_corr'] >= 0.5) & (stab['years_agree'] >= 6) & (stab['strength'] >= STRENGTH_BAR)
 stab = stab.sort_values(['recurs', 'strength'], ascending=False).reset_index(drop=True)
 print(f"pairs that recur: {stab['recurs'].sum()} of {len(stab)}")
@@ -357,8 +370,8 @@ g = gap.loc[list(SETTINGS), 'gap']
 checks = [
     ('E1 no brakes has the largest train–validation gap, heavy brakes the smallest',
      g.idxmax() == 'no brakes' and g.idxmin() == 'heavy brakes', ', '.join(f'{k} {v:.3f}' for k, v in g.items())),
-    ('E2 early stopping\'s claimed gain is under 2 SE in most networks',
-     (~noise['gain_over_2se']).mean() > 0.5, f"under 2 SE in {(~noise['gain_over_2se']).mean():.0%}"),
+    ('E2 early stopping\'s gain is not significant (paired CI includes 0) in most networks',
+     (~noise['gain_significant']).mean() > 0.5, f"not significant in {(~noise['gain_significant']).mean():.0%}"),
     ('E3 new recipe within 0.01 of lesson 1, CI includes 0',
      abs(d_new['diff']) < 0.01 and d_new['ci_low'] <= 0 <= d_new['ci_high'], fmt(d_new)),
     ('E4 agreement between ensembles rises from 1 to 10 networks',
@@ -390,17 +403,17 @@ corr.to_csv(f'{OUT}/D_feature_correlation.csv')
 stab.to_csv(f'{OUT}/E_interaction_stability.csv', index=False)
 
 config = {'lesson': 2, 'commit': COMMIT, 'dry_run': DRY_RUN, 'horizon': H, 'hp': HP, 'train_start': TRAIN_START}
-log_rows = pd.concat([summary[summary['signal'] == 'mlp_lesson1'].assign(recipe='early stopping, 5 seeds'),
-                      summary[summary['signal'] == 'mlp_new'].assign(recipe='fixed epochs from 3 inner blocks, 20 seeds',
-                                                                     epochs=str(epochs_by_year))])
+recipes = {'mlp_lesson1': 'early stopping, 5 seeds (rerun of lesson 1)', 'mlp_new': 'fixed epochs from 3 inner blocks, 20 seeds',
+           'ridge': 'ridge (rerun)'}
+log_rows = summary.assign(recipe=summary['signal'].map(recipes), epochs=str(epochs_by_year))
 evaluate.log_trials(f'{PROJECT_DIR}/trial_log.csv', 2, log_rows, config, note='DRY RUN (synthetic)' if DRY_RUN else '')
 
 with open(f'{OUT}/RESULTS.md', 'w') as fh:
     fh.write(f'# Lesson 2 results ({"dry run, synthetic data" if DRY_RUN else "NSE data"})\n\n')
     fh.write(f'Commit `{COMMIT}`, run {pd.Timestamp.now():%Y-%m-%d %H:%M}, device {DEVICE}.\n\n')
     fh.write('## A. Train–validation gap at epoch 40 (model for 2019, 3 seeds)\n\n' + gap.loc[list(SETTINGS)].round(4).to_markdown() + '\n\n')
-    fh.write(f"## B. Early stopping against noise\n\nMedian claimed gain {noise['claimed_gain'].median():.4f}; median standard error of a "
-             f"126-day mean IC {noise['se_126d'].median():.4f}; gain above 2 SE in {noise['gain_over_2se'].mean():.0%} of {len(noise)} networks.\n\n")
+    fh.write(f"## B. Early stopping against noise (paired test)\n\nMedian claimed gain {noise['claimed_gain'].median():.4f}; "
+             f"paired 95% CI excludes zero in {noise['gain_significant'].mean():.0%} of {len(noise)} networks.\n\n")
     fh.write('## C. Recipes on the test years 2016–2023\n\n' + f'Epochs chosen: {epochs_by_year}\n\n'
              + summary.round(4).to_markdown(index=False) + '\n\n' + diffs.round(4).to_markdown(index=False) + '\n\n'
              + agree.round(4).to_markdown(index=False) + '\n\n')

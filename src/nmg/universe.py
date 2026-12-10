@@ -110,6 +110,9 @@ def build_top_n_panel(prices: pd.DataFrame, spells: pd.DataFrame, start, end, to
     panel = panel.drop(columns=["from", "until", "ranked_on"]).sort_values(["date", "stock_id"]).reset_index(drop=True)
     assert not panel.duplicated(["date", "stock_id"]).any()
     assert panel["date"].max() <= end, "panel reaches past the development period"
+    market = pd.DatetimeIndex(sorted(prices.loc[(prices["date"] >= panel["date"].min()) & (prices["date"] <= end), "date"].unique()))
+    assert pd.DatetimeIndex(sorted(panel["date"].unique())).equals(market), \
+        "panel sessions differ from market sessions: the purge counts sessions on the panel's calendar"
     assert (picks["ranked_on"] < picks["from"]).all(), "selection uses same-day information"
     return panel
 

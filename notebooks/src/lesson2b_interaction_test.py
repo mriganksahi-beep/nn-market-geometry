@@ -15,6 +15,10 @@
 # **Run time.** About 15 minutes on GPU, 25 on CPU. Dry run first, as always.
 
 # %% [markdown]
+# **Correction (10 December 2026).** The first NSE run of this notebook used a version of the 2D interaction maps
+# that two independent code reviews found to be wrong for correlated features (see lesson 2). The maps, and so the
+# pairs selected here, now use the corrected method. The test itself is unchanged.
+#
 # ## Written down before running (pre-registration)
 #
 # **No look-ahead in choosing the interactions.** Lesson 2 picked its three pairs from networks trained up
@@ -24,7 +28,7 @@
 # - each network's maps measured on the stocks of the year *before* the one it predicts.
 #
 # A pair is selected for year Y if it passes lesson 2's rule across those networks (leave-one-year-out
-# correlation ≥ 0.5, agreement in at least 75% of years, strength ≥ 0.10 cross-sectional SD). At least three
+# correlation ≥ 0.5, agreement in at least 75% of years, strength ≥ 0.15 cross-sectional SD, the bar as recalibrated in lesson 2). At least three
 # years of networks are needed, so the test years are **2018–2023**.
 #
 # **How ridge uses an interaction.** One extra input per selected pair: the product of the two features'
@@ -214,8 +218,10 @@ pd.concat([primary, secondary]).to_csv(f'{OUT}/ic_differences.csv', index=False)
 years.to_csv(f'{OUT}/ic_by_year.csv')
 config = {'lesson': '2b', 'commit': COMMIT, 'dry_run': DRY_RUN, 'horizon': H, 'epochs': EPOCHS, 'seeds': SEEDS,
           'rule': interactions.RULE, 'interaction_form': 'product of centred ranks'}
-evaluate.log_trials(f'{PROJECT_DIR}/trial_log.csv', '2b', summary[summary['signal'] == 'ridge_plus_interactions'], config,
-                    note='DRY RUN (synthetic)' if DRY_RUN else 'primary test 2018-2023')
+log_rows = pd.concat([summary.assign(period='2018-2023'),
+                      pd.DataFrame([evaluate.summarize(dd, scores, 'ridge_plus_lesson2_pairs', ALL)]).assign(period='2016-2023, partly in-sample')])
+evaluate.log_trials(f'{PROJECT_DIR}/trial_log.csv', '2b', log_rows, config,
+                    note='DRY RUN (synthetic)' if DRY_RUN else 'every signal scored on test years')
 with open(f'{OUT}/RESULTS.md', 'w') as fh:
     fh.write(f'# Lesson 2b results ({"dry run, synthetic data" if DRY_RUN else "NSE data"})\n\n')
     fh.write(f'Commit `{COMMIT}`, run {pd.Timestamp.now():%Y-%m-%d %H:%M}, device {DEVICE}.\n\n')

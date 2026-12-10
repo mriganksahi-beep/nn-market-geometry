@@ -40,7 +40,7 @@ def ic_loss(score: torch.Tensor, target: torch.Tensor, mask: torch.Tensor,
     n = m.sum(1)
     s = (score - (score * m).sum(1, keepdim=True) / n.clamp(min=1)[:, None]) * m
     t = (target - (target * m).sum(1, keepdim=True) / n.clamp(min=1)[:, None]) * m
-    corr = (s * t).sum(1) / ((s.pow(2).sum(1) * t.pow(2).sum(1)).sqrt() + 1e-8)
+    corr = (s * t).sum(1) / ((s.pow(2).sum(1) * t.pow(2).sum(1) + 1e-12).sqrt())   # finite gradient even for constant scores
     ok = n >= min_names
     return -(corr[ok]).mean()
 

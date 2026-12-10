@@ -1,5 +1,7 @@
 # Lesson 2b results: do the network's interactions predict? NSE data
 
+> **Superseded (10 December 2026).** The interaction pairs tested here were selected with 2D interaction maps that two independent code reviews found to be wrong for correlated features. The test is rerun with corrected maps; this first run is kept as a record. Its comparison of ridge with and without lesson 2's original pairs (secondary result) did not depend on the maps' strength calculation for its inputs, but the selection did.
+
 Run of commit `7945147` on 10 December 2026 (Colab, GPU). Top 100 Nifty 500 members by traded value, 5-day returns. For each test year 2018–2023, interactions were selected only from networks trained before that year (measured on the previous year's stocks) and given to ridge as products of centred ranks.
 
 **Answer: no.** Ridge with the selected interactions ranks stocks exactly as well as ridge without them.

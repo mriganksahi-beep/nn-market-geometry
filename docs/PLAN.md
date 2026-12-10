@@ -18,7 +18,7 @@ Network architecture is treated as a hypothesis about the market: a graph layer 
 A pattern read from inside a network (attention weights, embeddings, neurons) is reported as an insight only if:
 
 1. **The model predicts.** It has positive out-of-sample IC beyond the rung below it. Otherwise its internal structure is a fit to noise.
-2. **The pattern is stable** across random seeds and across most walk-forward years.
+2. **The pattern is stable:** it appears in the average of many networks trained from different random starts, and recurs across most walk-forward years.
 3. **The pattern holds up when tested.** Removing what the model says it relies on changes its predictions more than removing something at random, and the pattern agrees with known events where these exist.
 
 A pattern that fails (1) but passes (2) and (3) may be reported as a *description* of market structure, labelled as such.
@@ -69,3 +69,4 @@ Different losses weight different stocks and days, so comparing them asks where 
 
 - **9 December 2026 (lesson 2, before its NSE run).** The rule for reading interactions out of a network requires a minimum size (0.10 cross-sectional SD) as well as recurrence across years. On synthetic data with one planted interaction, recurrence alone passed 33 of 45 pairs. The training recipe for lessons 3–7 is decided by lesson 2's pre-registered rule.
 - **10 December 2026 (lesson 2 NSE run).** By the pre-registered rule, the training recipe for lessons 3–7 is: number of epochs chosen per test year by averaging validation curves over three inner blocks × two seeds (searched up to 30 epochs), then 20 networks trained for that many epochs and averaged. Probes use ALE; patterns read from networks must recur (leave-one-year-out correlation ≥ 0.5, at least 6 of 8 years) and reach 0.10 cross-sectional SD.
+- **10 December 2026 (independent code review).** Two reviewers, working separately, both found the pipeline sound (universe, labels, purge, holdout, IC, bootstrap) and both found that the 2D ALE interaction maps were wrong for correlated features. Fixed to follow Apley and Zhu (2020), with a regression test. Also fixed: lesson 2's early-stopping test now compares two epochs on the same days (paired), every signal scored on test years is logged, the loss has a finite gradient for constant scores, any network whose weights become non-finite stops the run, and the panel's sessions are checked against the market calendar. Lesson 2 Part E and lesson 2b are rerun with the corrected maps; their first NSE results are superseded. With the corrected maps, the synthetic check put two artefact pairs at 0.106 and 0.116 against 0.26 for the planted pair, so the strength bar was raised from 0.10 to 0.15, again before any NSE run.

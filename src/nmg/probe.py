@@ -205,13 +205,17 @@ def median_probe(f, F: int, j: int, edges: np.ndarray) -> np.ndarray:
 
 
 def ale_2d(f, rows: np.ndarray, a: int, b: int, bins: int = 5, min_count: int = 30):
-    """Second-order ALE of features a and b: the pure interaction, measured only where stocks exist.
+    """Second-order ALE of features a and b (Apley and Zhu, 2020): the pure interaction, measured only
+    where stocks exist.
 
-    For the stocks in each cell of an a-by-b grid, the double difference
-    f(a_hi, b_hi) - f(a_lo, b_hi) - f(a_hi, b_lo) + f(a_lo, b_lo) is averaged; local effects are
-    accumulated over the grid and centred so no main effect of a or b remains. Cells with fewer
-    than ``min_count`` stocks are NaN (shown blank): there are not enough stocks there to say.
-    Returns (map[ka, kb], counts[ka, kb]).
+    1. For the stocks in each cell of an a-by-b grid, average the double difference
+       f(a_hi, b_hi) - f(a_lo, b_hi) - f(a_hi, b_lo) + f(a_lo, b_lo), and accumulate over the grid.
+    2. Remove what is left of each feature's own effect: the accumulated surface's average change along
+       a, weighted by how b is distributed within each a-bin, and likewise along b. (Subtracting row and
+       column means instead is only correct when a and b are unrelated; with correlated features it leaves
+       an order-dependent artefact.)
+    3. Centre on the average stock.
+    Cells with fewer than ``min_count`` stocks are NaN (shown blank). Returns (map[ka, kb], counts[ka, kb]).
     """
     ea, eb = _edges(rows[:, a], bins), _edges(rows[:, b], bins)
     ka, kb = _bin(rows[:, a], ea), _bin(rows[:, b], eb)
@@ -222,15 +226,20 @@ def ale_2d(f, rows: np.ndarray, a: int, b: int, bins: int = 5, min_count: int = 
     d = at(1, 1) - at(0, 1) - at(1, 0) + at(0, 0)
     na, nb = len(ea) - 1, len(eb) - 1
     cell = ka * nb + kb
-    n = np.bincount(cell, minlength=na * nb).reshape(na, nb)
-    local = (np.bincount(cell, weights=d, minlength=na * nb).reshape(na, nb) / np.maximum(n, 1))
-    acc = np.zeros((na + 1, nb + 1))
-    acc[1:, 1:] = np.cumsum(np.cumsum(local, 0), 1)
-    centre = (acc[:-1, :-1] + acc[1:, :-1] + acc[:-1, 1:] + acc[1:, 1:]) / 4
-    w = n / n.sum()
-    centre = centre - (centre * w).sum(1, keepdims=True) / np.maximum(w.sum(1, keepdims=True), 1e-12)
-    centre = centre - (centre * w).sum(0, keepdims=True) / np.maximum(w.sum(0, keepdims=True), 1e-12)
-    return np.where(n >= min_count, centre, np.nan), n
+    n = np.bincount(cell, minlength=na * nb).reshape(na, nb).astype(float)
+    local = np.bincount(cell, weights=d, minlength=na * nb).reshape(na, nb) / np.maximum(n, 1)
+    g = np.zeros((na + 1, nb + 1))                                   # accumulated surface at grid corners
+    g[1:, 1:] = np.cumsum(np.cumsum(local, 0), 1)
+    wa = n / np.maximum(n.sum(1, keepdims=True), 1)                  # distribution of b within each a-bin
+    wb = n / np.maximum(n.sum(0, keepdims=True), 1)                  # distribution of a within each b-bin
+    da = ((g[1:, 1:] - g[:-1, 1:]) + (g[1:, :-1] - g[:-1, :-1])) / 2     # change along a, at each cell's middle in b
+    db = ((g[1:, 1:] - g[1:, :-1]) + (g[:-1, 1:] - g[:-1, :-1])) / 2     # change along b, at each cell's middle in a
+    ha = np.concatenate([[0.0], np.cumsum((wa * da).sum(1))])
+    hb = np.concatenate([[0.0], np.cumsum((wb * db).sum(0))])
+    pure = g - ha[:, None] - hb[None, :]
+    cellval = (pure[:-1, :-1] + pure[1:, :-1] + pure[:-1, 1:] + pure[1:, 1:]) / 4
+    cellval = cellval - (cellval * n).sum() / n.sum()
+    return np.where(n >= min_count, cellval, np.nan), n.astype(int)
 
 
 def stability(maps: np.ndarray) -> dict:
