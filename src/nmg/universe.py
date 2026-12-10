@@ -118,7 +118,7 @@ def build_top_n_panel(prices: pd.DataFrame, spells: pd.DataFrame, start, end, to
 
 
 def load_or_build_panel(cache_dir: str, dry_run: bool, start="2011-01-01", end=None, top_n: int = 100,
-                        horizons=(5, 20)) -> pd.DataFrame:
+                        horizons=(5, 20), synthetic: str = "basic") -> pd.DataFrame:
     """The panel from build_top_n_panel, cached as parquet in ``cache_dir`` after the first build.
 
     The file name records every setting. Delete the file after the underlying price data are
@@ -127,15 +127,76 @@ def load_or_build_panel(cache_dir: str, dry_run: bool, start="2011-01-01", end=N
     import os
     from imvf.research.panel import DEV_END
     end = end or DEV_END
-    name = (f"panel_{'synthetic' if dry_run else 'nse'}_top{top_n}_{pd.Timestamp(start):%Y%m%d}_"
+    source = ("synthetic" if synthetic == "basic" else f"synthetic-{synthetic}") if dry_run else "nse"
+    name = (f"panel_{source}_top{top_n}_{pd.Timestamp(start):%Y%m%d}_"
             f"{pd.Timestamp(end):%Y%m%d}_h{'-'.join(map(str, horizons))}.parquet")
     path = os.path.join(cache_dir, name)
     if os.path.exists(path):
         print(f"panel loaded from cache: {path}")
         return pd.read_parquet(path)
-    prices, spells = make_synthetic() if dry_run else load_prices()
+    prices, spells = load_market(dry_run, synthetic)[:2]
     panel = build_top_n_panel(prices, spells, start, end, top_n=top_n, horizons=horizons)
     os.makedirs(cache_dir, exist_ok=True)
     panel.to_parquet(path, index=False)
     print(f"panel built and cached: {path}")
     return panel
+
+
+def make_synthetic_sectors(n_stocks: int = 300, n_sectors: int = 10, start: str = "2010-01-01", end: str = "2026-11-30",
+                           seed: int = 0, reversal: float = 0.30):
+    """Synthetic prices with sector structure, for lesson 3's dry run.
+
+    Return = beta x market + loading x own sector's factor + idiosyncratic part. The planted effect: the
+    idiosyncratic part mean-reverts weekly (strength ``reversal``) in every stock, while the market and
+    sector factors do not. A stock's own weekly move mixes the reverting part with its sector's move,
+    which does not revert; subtracting its peers' move removes most of the sector part. So peer-relative
+    dislocation should predict next week's return better than the stock's own move, and correlation
+    peers should recover the sectors.
+
+    Returns (prices, spells, industry): industry maps stock_id to its sector name.
+    """
+    rng = np.random.default_rng(seed)
+    dates = pd.bdate_range(start, end)
+    T, N = len(dates), n_stocks
+    sector = rng.integers(0, n_sectors, N)
+    level = rng.uniform(16, 22, N)                          # log traded value: decides the top-100 universe
+    beta = rng.uniform(0.7, 1.3, N)
+    load = rng.uniform(0.6, 1.4, N)
+    ivol = rng.uniform(0.010, 0.018, N)
+    mkt = rng.normal(0.0003, 0.010, T)
+    fac = rng.normal(0.0, 0.010, (T, n_sectors))
+    e = np.zeros((T, N))
+    for t in range(T):
+        past = e[max(0, t - 5):t].sum(axis=0)
+        e[t] = -reversal * past / 5 + rng.normal(0, ivol)
+    r = beta * mkt[:, None] + load * fac[:, sector] + e
+    close = 100 * np.cumprod(1 + r, axis=0)
+    tv = np.exp(level + 0.3 * rng.standard_normal((T, N)))
+    ids = [f"S{i:03d}" for i in range(N)]
+    prices = pd.DataFrame({"date": np.repeat(dates, N), "stock_id": np.tile(ids, T),
+                           "adj_close": close.ravel(), "ret": r.ravel(), "turnover_inr": tv.ravel()})
+    spells = pd.DataFrame({"stock_id": ids, "start": pd.Timestamp(start), "end": pd.NaT})
+    industry = pd.Series([f"Sector {s:02d}" for s in sector], index=ids, name="industry")
+    return prices, spells, industry
+
+
+def load_industries() -> pd.Series:
+    """NSE industry of each stock in the current Nifty 500 list (stock_id -> industry).
+
+    These are today's labels. They are used only to *name* groups in descriptive plots and checks,
+    never as a model input, so they cannot leak information into any prediction. Stocks that have
+    left the index since are labelled 'Not in current list'.
+    """
+    c = pd.read_csv(REPO_ROOT / "data/reference/nifty500_constituents_2026-12-04.csv")
+    return c.set_index("Symbol")["Industry"].rename("industry")
+
+
+def load_market(dry_run: bool, synthetic: str = "basic"):
+    """(prices, spells, industry) for a run: NSE data, or one of the synthetic markets."""
+    if not dry_run:
+        prices, spells = load_prices()
+        return prices, spells, load_industries()
+    if synthetic == "sectors":
+        return make_synthetic_sectors()
+    prices, spells = make_synthetic()
+    return prices, spells, pd.Series("Synthetic", index=spells["stock_id"], name="industry")

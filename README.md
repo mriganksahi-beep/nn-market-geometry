@@ -17,7 +17,7 @@ It is also a course in neural networks, written as it is worked through: each le
 | 1 | Neurons, layers, loss and training: an MLP against ridge ([notes](docs/lessons/01_neural_network_basics.md), [notebook](notebooks/lesson1_mlp.ipynb)) | Done: the network ties ridge ([results](results/lesson1/RESULTS.md)) |
 | 2 | Training discipline: overfitting, noisy validation, ensembles, honest probes ([notes](docs/lessons/02_training_discipline.md), [notebook](notebooks/lesson2_training_discipline.ipynb)) | Recipe adopted ([first run](results/lesson2/RESULTS.md)); interaction results being rerun after code review |
 | 2b | Do the network's interactions predict? Ridge with interactions chosen without look-ahead ([notebook](notebooks/lesson2b_interaction_test.ipynb)) | Being rerun after code review ([first run](results/lesson2b/RESULTS.md)) |
-| 3 | Embeddings and geometry: the unit sphere and anchor graphs | |
+| 3 | Stocks as points on a sphere: anchor graphs, dislocation, migration; does the geometry carry information? ([notes](docs/lessons/03_embeddings_and_geometry.md), [notebook](notebooks/lesson3_geometry.ipynb)) | Ready to run |
 | 4 | Graph attention, written by hand | |
 | 5 | Recurrence: the GRU | |
 | 6 | Opening the box: attention maps, market atlas, shock propagation | |

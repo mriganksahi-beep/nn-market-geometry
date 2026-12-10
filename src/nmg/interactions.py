@@ -65,3 +65,4 @@ def ridge_fit_on(Xa: np.ndarray, dd: DayData, train_days, val_days, alphas):
         if best is None or ic > best[1]:
             best = (beta, ic, a)
     return best[0], best[2]
+
