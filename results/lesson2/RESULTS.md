@@ -1,6 +1,6 @@
 # Lesson 2 results: training discipline, NSE data
 
-> **Superseded in part (10 December 2026).** Two independent code reviews found that the 2D interaction maps used in Part E were wrong when the two features are correlated, and that Part B compared a difference between epochs with the uncertainty of a level. Parts A, C and D are unaffected; the IC results are unaffected. Part E (which interactions recur) and Part B's statistic are superseded by the rerun with the corrected code. Kept here as the record of the first run.
+> **Rerun with corrected code (10 December 2026, commit `71270b2`).** Two independent code reviews found that the first run's 2D interaction maps were wrong for correlated features and that Part B's test compared a difference with the uncertainty of a level. Parts B and E below are from the rerun with both fixed (and with the interaction strength bar raised from 0.10 to 0.15, set on synthetic data before the rerun). Parts A, C and D reproduced exactly. The first run's Part B and E numbers are kept at the end for the record.
 
 Run of commit `67aa0f1` on 10 December 2026 (Colab, GPU). Top 100 Nifty 500 members by traded value, 5-day returns, test years 2016–2023 (1,974 days). All six pre-registered expectations held, and the pre-registered decision rule adopts the new training recipe for lessons 3–7.
 
@@ -18,9 +18,7 @@ The gap shrinks as the brakes tighten (E1). Validation IC itself does not order 
 
 ## B. Early stopping against noise
 
-Over 40 networks trained with lesson 1's recipe, the median gain early stopping claimed (best validation IC minus validation IC after the first epoch) was **0.007**. The median standard error of a 126-day mean IC, by block bootstrap, was **0.030**. No network's claimed gain exceeded two standard errors (E2). Lesson 1's choice of epoch was indistinguishable from chance.
-
-The standard error is twice the 0.015 guessed in the lesson notes: overlapping 5-day returns make neighbouring days' ICs alike, so 126 days carry much less independent information than their number suggests.
+Each of 40 networks trained with lesson 1's recipe was scored, at its first epoch and at the epoch early stopping kept, on the same 126 validation days, and the day-by-day difference was bootstrapped. The median gain early stopping claimed was **0.007**, and its paired 95% interval excluded zero in **3 of 40 networks (8%)** (E2 holds). Lesson 1's choice of epoch was, in almost every case, indistinguishable from stopping after one epoch.
 
 ## C. The new recipe
 
@@ -65,26 +63,26 @@ Illiquidity and traded value have a rank correlation of −0.91; momentum, the 2
 
 ALE and lesson 1's median probe agree for momentum (gap 0.09) and weekly reversal (0.12) and disagree most for the largest one-day return of the past month (0.51) and for illiquidity (0.21) (E5). For the largest recent one-day return, the median probe says the stocks with the biggest jumps are scored *up*; ALE, on real stocks, says they are scored *down*. The median probe was asking about stocks with a huge one-day jump but median volatility, which barely exist (rank correlation 0.62). Under ALE, both illiquidity and traded value lower the score at the top of their ranges: holding one fixed while the other rises means higher volatility either way, and volatility is scored down.
 
-## E. Interactions that recur (3 of 45)
+## E. Interactions that recur (0 of 45)
 
 | Pair | Leave-one-year-out correlation | Years agreeing | Strength (SD) |
 |---|---|---|---|
-| 12-month momentum × position against 200-day average | 0.88 | 8 / 8 | 0.13 |
-| 12-month momentum × last week's return | 0.98 | 8 / 8 | 0.12 |
-| 12-month momentum × 60-day volatility | 0.82 | 8 / 8 | 0.11 |
-| *Nearest misses:* volatility × 200-day average | 0.72 | 8 / 8 | 0.10 (just below) |
-| last week's return × traded value (lesson 1's candidate) | 0.97 | 8 / 8 | 0.06 |
+| 12-month momentum × last week's return | 0.99 | 8 / 8 | 0.124 |
+| 12-month momentum × 60-day volatility | 0.93 | 8 / 8 | 0.100 |
+| 60-day volatility × position against 200-day average | 0.97 | 8 / 8 | 0.098 |
+| largest one-day return × 200-day average | 0.98 | 8 / 8 | 0.077 |
+| 12-month momentum × 200-day average | 0.89 | 8 / 8 | 0.072 |
 
 ![](E_top_interactions.png)
 
-All three recurring interactions modify momentum (E6: fewer than five recur):
+No pair passes the rule (recurrence and strength ≥ 0.15). Several have very consistent shapes across years, but all are small. The most consistent is momentum × last week's return: among long-term winners a down week raises the score and an up week lowers it, and among long-term losers the reverse. Under the first run's bar of 0.10 it would have passed, with momentum × volatility exactly at the bar; the bar was raised on synthetic data before this rerun, so the result stands as "none recur".
 
-1. **Momentum × last week's return.** Among long-term winners, weekly reversal is strengthened: a winner that fell last week is scored up, one that jumped is scored down. Among long-term losers the pattern flips. In practitioners' terms: buy pullbacks in leaders, avoid chasing them after a pop.
-2. **Momentum × volatility.** Momentum counts for more among low-volatility stocks and less among high-volatility ones, where high-volatility losers are scored up.
-3. **Momentum × 200-day average.** A stock with strong 12-month momentum that now trades below its 200-day average is scored sharply down: momentum the price has already broken. Momentum and the 200-day position are correlated (0.65), so this combination is rare, and the strongest cell rests on comparatively few stocks.
-
-Lesson 1's candidate (extra reversal among the most traded winners) recurs in shape but is too small to pass.
+With the corrected maps, momentum × 200-day average falls from 0.132 to 0.072: as both reviewers predicted, its first-run strength was largely an artefact of the two features' correlation (0.65).
 
 ## What this does and does not show
 
-These three patterns are stable features of how the networks rank stocks. They are not yet established as features of the market: the new recipe's lead over ridge, which cannot use interactions, is +0.006 with a confidence interval that includes zero. The test that would settle it is whether ridge with these three interactions added predicts better out of sample.
+The networks express a few consistent but small interactions; none is large enough to pass the pre-registered rule. The new recipe's lead over ridge, which cannot use interactions, is +0.006 with a confidence interval that includes zero. Lesson 2b tests directly whether interactions selected this way help ridge out of sample.
+
+## First run, superseded (kept for the record)
+
+Part B (unpaired test): median claimed gain 0.007 against a median standard error of a 126-day IC level of 0.030; no network exceeded two standard errors. Part E (incorrect maps, bar 0.10): three pairs recurred, momentum × 200-day average (0.132), momentum × last week's return (0.124) and momentum × volatility (0.112).
