@@ -71,6 +71,7 @@ H = 5
 TRAIN_START = '2011-01-01'
 TOP_N = 200
 OUT = None
+NB_VERSION = '2026-12-11c'               # must match nmg.NOTEBOOK_VERSIONS['lesson4']
 
 # %%
 import os, sys, subprocess
@@ -97,6 +98,10 @@ OUT = OUT or (f'{PROJECT_DIR}/lesson4_dry_run_{DRY_VARIANT}' if DRY_RUN else f'{
 CACHE = f'{ROOT}/.cache' if DRY_RUN else f'{PROJECT_DIR}/cache'
 os.makedirs(OUT, exist_ok=True)
 
+import nmg
+if nmg.NOTEBOOK_VERSIONS['lesson4'] != NB_VERSION:
+    raise RuntimeError('This copy of the notebook is out of date. Close it and open the latest from GitHub: '
+                       'https://colab.research.google.com/github/mriganksahi-beep/nn-market-geometry/blob/main/notebooks/lesson4_information.ipynb')
 import time, hashlib, inspect, json, dataclasses
 import numpy as np, pandas as pd, torch
 import matplotlib.pyplot as plt

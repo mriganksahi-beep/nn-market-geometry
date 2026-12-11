@@ -12,3 +12,7 @@ protection against look-ahead there carries over. This package adds:
     evaluate   IC summaries and day-by-day comparisons with block-bootstrap CIs
     probe      looking inside: response curves, interaction maps, neuron tables
 """
+
+# Each notebook states the version it was written for; the setup cell stops if an older copy is open in Colab
+# (the setup cell updates this package with git pull, but cannot update the notebook cells already open).
+NOTEBOOK_VERSIONS = {"lesson4": "2026-12-11c"}
