@@ -132,3 +132,14 @@ def test_rank_library_matches_pandas_ranks(small_market):
     want = m.groupby("date")[library.NAMES].rank(pct=True).to_numpy("float32")
     np.testing.assert_allclose(ranks, want, equal_nan=True)
     assert len(lib) == len(panel)                      # only the panel's rows are kept
+
+
+def test_two_stage_panel_equals_full_build():
+    """Building the panel from only the stocks the rule ever picks gives exactly the full-market panel."""
+    prices, spells, _ = universe.make_synthetic_ohlc(n_stocks=150, start="2010-01-01", end="2013-12-31")
+    prices = prices[universe.PRICE_COLS]
+    full = universe.build_top_n_panel(prices, spells, "2011-01-01", "2013-06-28", top_n=60, horizons=(5,))
+    ids = universe.select_universe(prices[["date", "stock_id", "turnover_inr"]], spells, "2013-06-28", 60)[0]["stock_id"].unique()
+    assert len(ids) < 150
+    sub = universe.build_top_n_panel(prices[prices["stock_id"].isin(ids)], spells, "2011-01-01", "2013-06-28", top_n=60, horizons=(5,))
+    pd.testing.assert_frame_equal(full, sub)

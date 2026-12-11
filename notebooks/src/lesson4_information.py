@@ -142,6 +142,7 @@ t0 = time.time()
 panel = universe.load_or_build_panel(CACHE, DRY_RUN, start=TRAIN_START, top_n=TOP_N, horizons=(H, 20), synthetic=SYNTH)
 stocks = panel['stock_id'].unique()
 gc.collect()
+print(f'panel ready: {len(panel):,} stock-days ({time.time() - t0:.0f}s, {memory()})')
 prices = universe.load_market(DRY_RUN, SYNTH, ohlcv=True, stock_ids=stocks)[0]   # bars of the universe's stocks only
 key = hashlib.sha1((inspect.getsource(library) + SYNTH + str(DRY_RUN) + str(len(panel)) + ','.join(sorted(stocks))).encode()).hexdigest()[:10]
 lpath = f"{CACHE}/alpha158_{'synthetic-' + SYNTH if DRY_RUN else 'nse'}_top{TOP_N}_{key}.parquet"
