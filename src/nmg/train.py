@@ -81,14 +81,35 @@ def _check_finite(model):
         raise FloatingPointError("network weights are not finite (training diverged)")
 
 
-def ridge_fit(dd: DayData, train_days, val_days, alphas=RIDGE_ALPHAS):
-    """Closed-form ridge on the same inputs and target; alpha chosen by validation IC (as in the paper)."""
-    m = dd.labelled[train_days]
-    Xtr, ytr = dd.X[train_days][m].astype("float64"), dd.Y[train_days][m].astype("float64")
-    xm, ym = Xtr.mean(0), ytr.mean()
+RIDGE_REL_ALPHAS = (1e-4, 1e-3, 1e-2, 1e-1, 1.0)    # lesson 4: penalty as a share of the number of training rows
+
+
+def ridge_fit(dd: DayData, train_days, val_days, alphas=RIDGE_ALPHAS, rel_alphas=None):
+    """Closed-form ridge on the same inputs and target; alpha chosen by validation IC (as in the paper).
+
+    With ``rel_alphas`` the candidate penalties are those shares of the number of training rows. Inputs are
+    ranks minus 0.5, so each diagonal entry of X'X is about rows / 12; a fixed grid up to 1,000 is then
+    almost no penalty on a decade of 200 stocks, which matters once there are 158 nearly collinear inputs.
+
+    The cross-products are accumulated a block of days at a time, so 158 inputs over a decade of
+    days never need a full copy of the training matrix in memory.
+    """
+    F = dd.F
+    n, sx, sy, sxx, sxy = 0, np.zeros(F), 0.0, np.zeros((F, F)), np.zeros(F)
+    train_days = np.asarray(train_days)
+    for b in range(0, len(train_days), 250):
+        ch = train_days[b:b + 250]
+        m = dd.labelled[ch]
+        X, y = dd.X[ch][m].astype("float64"), dd.Y[ch][m].astype("float64")
+        n, sx, sy = n + len(y), sx + X.sum(0), sy + y.sum()
+        sxx, sxy = sxx + X.T @ X, sxy + X.T @ y
+    xm, ym = sx / n, sy / n
+    G, g = sxx - n * np.outer(xm, xm), sxy - n * xm * ym
+    if rel_alphas is not None:
+        alphas = [r * n for r in rel_alphas]
     best = None
     for a in alphas:
-        beta = np.linalg.solve((Xtr - xm).T @ (Xtr - xm) + a * np.eye(dd.F), (Xtr - xm).T @ (ytr - ym))
+        beta = np.linalg.solve(G + a * np.eye(F), g)
         ic = mean_ic(dd, val_days, dd.X[val_days] @ beta)
         if best is None or ic > best[1]:
             best = (beta, ic, a)
@@ -252,7 +273,8 @@ def choose_epochs(make_model, dd: DayData, year: int, h: int, train_start, seeds
     for k in range(n_blocks):
         tr, va, _ = fold_days(dd, year - k, h, train_start)
         for seed in seeds:
-            path = None if checkpoint is None else f"{checkpoint}/inner_{year}_block{year - k}_seed{seed}.pt"
+            # a block's curve does not depend on which test year it serves, so it is trained once and reused
+            path = None if checkpoint is None else f"{checkpoint}/inner_block{year - k}_seed{seed}_max{max_epochs}.pt"
             _, hist, _ = _train_or_load(path, make_model, device,
                                         lambda: fit(make_model, dd, tr, 1000 + seed, hp, device, max_epochs, val_days=va))
             curves.append(hist.assign(block=year - k, seed=seed))
@@ -263,10 +285,12 @@ def choose_epochs(make_model, dd: DayData, year: int, h: int, train_start, seeds
 
 
 def walk_forward_fixed(dd: DayData, h: int, train_start, seeds, epochs_by_year: dict, hp: dict, device: str = "cpu",
-                       make_model=None, test_years=TEST_YEARS, tag: str = "", checkpoint: str | None = None) -> WalkForward:
+                       make_model=None, test_years=TEST_YEARS, tag: str = "", checkpoint: str | None = None,
+                       ridge: bool = True) -> WalkForward:
     """Like walk_forward, but every network trains for a fixed number of epochs per test year.
 
     Keeps each seed's standardised scores (``seed_scores``) so ensembles of any size can be formed.
+    With ``ridge=False`` no ridge is fitted (inputs that are not a feature matrix, e.g. sequences).
     """
     make_model = make_model or (lambda: MLP(dd.F, hp["hidden"], hp["dropout"]))
     blank = lambda: np.full((dd.D, dd.nmax), np.nan, "float32")
@@ -274,9 +298,11 @@ def walk_forward_fixed(dd: DayData, h: int, train_start, seeds, epochs_by_year: 
     models, ridges, histories, windows = {}, {}, [], []
     for year in test_years:
         tr, va, te = fold_days(dd, year, h, train_start)
-        beta, alpha = ridge_fit(dd, tr, va)
-        scores["ridge"][te] = dd.X[te] @ beta
-        ridges[year] = beta
+        alpha = None
+        if ridge:
+            beta, alpha = ridge_fit(dd, tr, va)
+            scores["ridge"][te] = dd.X[te] @ beta
+            ridges[year] = beta
         for seed in seeds:
             path = None if checkpoint is None else f"{checkpoint}/fixed_{year}_e{epochs_by_year[year]}_seed{seed}.pt"
             model, hist, _ = _train_or_load(path, make_model, device,
@@ -291,3 +317,47 @@ def walk_forward_fixed(dd: DayData, h: int, train_start, seeds, epochs_by_year: 
     wf = WalkForward(scores, models, ridges, pd.concat(histories, ignore_index=True), pd.DataFrame(windows), test_days)
     wf.seed_scores = seed_scores
     return wf
+
+
+# ---------------------------------------------------------------------------------------
+# Lesson 4: LightGBM with Qlib's published Alpha158 settings.
+# ---------------------------------------------------------------------------------------
+
+# Qlib examples/benchmarks/LightGBM/workflow_config_lightgbm_Alpha158.yaml. Qlib passes "subsample"
+# without a bagging frequency, which LightGBM ignores; it is passed the same way here.
+LGBM_QLIB = dict(objective="regression", learning_rate=0.2, num_leaves=210, max_depth=8, lambda_l1=205.6999,
+                 lambda_l2=580.9768, colsample_bytree=0.8879, subsample=0.8789, verbosity=-1, seed=0)
+
+
+def lgbm_walk_forward(dd: DayData, h: int, train_start, params=LGBM_QLIB, test_years=TEST_YEARS, rounds: int = 1000,
+                      early: int = 50, tag: str = "", checkpoint: str | None = None):
+    """One LightGBM per test year on the same inputs, target and windows as ridge.
+
+    Early stopping on the validation block's squared error, as Qlib does. Returns (scores, importance, info):
+    importance is the total gain per input per year.
+    """
+    import os
+    import lightgbm as lgb
+    scores = np.full((dd.D, dd.nmax), np.nan, "float32")
+    imps, info = [], []
+    for year in test_years:
+        tr, va, te = fold_days(dd, year, h, train_start)
+        path = None if checkpoint is None else f"{checkpoint}/lgbm{tag}_{year}.txt"
+        if path and os.path.exists(path):
+            booster = lgb.Booster(model_file=path)
+        else:
+            mtr, mva = dd.labelled[tr], dd.labelled[va]
+            dtr = lgb.Dataset(dd.X[tr][mtr], dd.Y[tr][mtr], feature_name=list(dd.x_cols), free_raw_data=True)
+            dva = lgb.Dataset(dd.X[va][mva], dd.Y[va][mva], reference=dtr)
+            booster = lgb.train(params, dtr, rounds, valid_sets=[dva], callbacks=[lgb.early_stopping(early, verbose=False)])
+            if path:
+                os.makedirs(checkpoint, exist_ok=True)
+                booster.save_model(path + ".tmp", num_iteration=booster.best_iteration)
+                os.replace(path + ".tmp", path)
+        best = booster.best_iteration if booster.best_iteration > 0 else None
+        pred = booster.predict(dd.X[te].reshape(-1, dd.F), num_iteration=best).reshape(len(te), dd.nmax)
+        scores[te] = np.where(dd.exists[te], pred, np.nan)
+        imps.append(pd.Series(booster.feature_importance("gain", iteration=best), index=dd.x_cols, name=year))
+        info.append({"test_year": year, "rounds": booster.current_iteration() if best is None else best})
+        print(f"lgbm{tag} {year}: {info[-1]['rounds']} rounds on {len(tr)} days")
+    return scores, pd.concat(imps, axis=1), pd.DataFrame(info)

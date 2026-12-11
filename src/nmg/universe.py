@@ -20,16 +20,18 @@ from imvf.research.features import compute_features
 from imvf.research.labels import forward_returns
 
 PRICE_COLS = ["date", "stock_id", "adj_close", "ret", "turnover_inr"]
+OHLCV_COLS = ["open", "high", "low", "close", "volume"]      # raw (unadjusted) bar; adj_close / close is the adjustment factor
 
 
-def load_prices() -> tuple[pd.DataFrame, pd.DataFrame]:
+def load_prices(ohlcv: bool = False) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Adjusted NSE prices of every stock ever in the Nifty 500, and the membership spells.
 
+    With ``ohlcv`` the raw open, high, low, close and volume are kept too (lesson 4).
     Needs IMVF_DATA_ROOT pointing at the data folder written by india-ml-vs-factors.
     """
     spells = pd.read_csv(REPO_ROOT / "data/reference/nifty500_membership.csv", parse_dates=["start", "end"])
     interim = repo_path(load_config()["paths"]["interim"])
-    prices = pd.read_parquet(interim / "prices.parquet", columns=PRICE_COLS)
+    prices = pd.read_parquet(interim / "prices.parquet", columns=PRICE_COLS + (OHLCV_COLS if ohlcv else []))
     prices = prices[prices["stock_id"].isin(spells["stock_id"])]      # ever-members only: saves memory
     return prices.reset_index(drop=True), spells
 
@@ -77,6 +79,9 @@ def build_top_n_panel(prices: pd.DataFrame, spells: pd.DataFrame, start, end, to
                       horizons=(5, 20), skip: int = 0) -> pd.DataFrame:
     """Features, forward-return labels and the top-N universe, signal dates ``start``..``end``.
 
+    ``sel_rank`` records each stock's liquidity rank at its selection (1 = most liquid), so
+    sub-universes (e.g. the top 100 inside a top-200 panel) can be read from the same panel.
+
     With ``skip`` > 0 the universe is the next ``top_n`` after the ``skip`` most liquid (e.g. skip=100,
     top_n=100 gives ranks 101-200), chosen by the same rule on the same dates.
 
@@ -105,7 +110,8 @@ def build_top_n_panel(prices: pd.DataFrame, spells: pd.DataFrame, start, end, to
         pool = df[(df["date"] == prev) & df["member"] & df["tv126"].notna()]
         chosen = pool.nlargest(skip + top_n, "tv126")["stock_id"].iloc[skip:]
         until = recon.iloc[i + 1] if i + 1 < len(recon) else end + pd.Timedelta(days=1)
-        picks.append(pd.DataFrame({"stock_id": chosen.to_numpy(), "from": r, "until": until, "ranked_on": prev}))
+        picks.append(pd.DataFrame({"stock_id": chosen.to_numpy(), "from": r, "until": until, "ranked_on": prev,
+                                   "sel_rank": np.arange(skip + 1, skip + 1 + len(chosen))}))
     picks = pd.concat(picks, ignore_index=True)
     x = df.merge(picks, on="stock_id")
     x = x[(x["date"] >= x["from"]) & (x["date"] < x["until"]) & x["member"]]
@@ -121,9 +127,10 @@ def build_top_n_panel(prices: pd.DataFrame, spells: pd.DataFrame, start, end, to
 
 
 def load_or_build_panel(cache_dir: str, dry_run: bool, start="2011-01-01", end=None, top_n: int = 100,
-                        horizons=(5, 20), synthetic: str = "basic", skip: int = 0) -> pd.DataFrame:
+                        horizons=(5, 20), synthetic: str = "basic", skip: int = 0, market=None) -> pd.DataFrame:
     """The panel from build_top_n_panel, cached as parquet in ``cache_dir`` after the first build.
 
+    ``market`` = (prices, spells) already loaded, to avoid reading them twice.
     The file name records every setting. Delete the file after the underlying price data are
     refreshed (india-ml-vs-factors' run_all.ipynb), or a stale panel will be reused.
     """
@@ -138,7 +145,8 @@ def load_or_build_panel(cache_dir: str, dry_run: bool, start="2011-01-01", end=N
     if os.path.exists(path):
         print(f"panel loaded from cache: {path}")
         return pd.read_parquet(path)
-    prices, spells = load_market(dry_run, synthetic)[:2]
+    prices, spells = (market if market is not None else load_market(dry_run, synthetic))[:2]
+    prices = prices[PRICE_COLS]                       # the panel needs only these; OHLCV is read separately
     panel = build_top_n_panel(prices, spells, start, end, top_n=top_n, horizons=horizons, skip=skip)
     os.makedirs(cache_dir, exist_ok=True)
     panel.to_parquet(path, index=False)
@@ -212,11 +220,58 @@ def load_industries() -> pd.Series:
     return c.set_index("Symbol")["Industry"].rename("industry")
 
 
-def load_market(dry_run: bool, synthetic: str = "basic"):
+def make_synthetic_ohlc(n_stocks: int = 400, start: str = "2010-01-01", end: str = "2026-11-30",
+                        seed: int = 0, plant: float = 0.15, window: int = 10):
+    """Synthetic daily bars (open, high, low, close, volume) for lesson 4's dry runs.
+
+    The planted effect: a stock's idiosyncratic return each day rises by ``plant`` x its volatility x the
+    average, over its previous ``window`` sessions, of where the close sat within the day's range
+    (close location (2c - h - l) / (h - l), from -1 at the low to +1 at the high). The ten canonical
+    features use closing prices only and cannot see it; Alpha158 summarises only today's bar shape, which
+    carries about a third of it with a 10-session window; a sequence model reading the raw bars can see all
+    of it. ``plant=0`` is the null market.
+    No corporate actions: adj_close equals close.
+    """
+    rng = np.random.default_rng(seed)
+    dates = pd.bdate_range(start, end)
+    T, N = len(dates), n_stocks
+    level = rng.uniform(16, 22, N)                          # log traded value: decides the top-200 universe
+    beta = rng.uniform(0.6, 1.4, N)
+    ivol = rng.uniform(0.012, 0.025, N)
+    mkt = rng.normal(0.0003, 0.010, T)
+    close = np.empty((T, N)); open_ = np.empty((T, N)); high = np.empty((T, N)); low = np.empty((T, N))
+    clv = np.zeros((T, N)); r = np.zeros((T, N))
+    prev = np.full(N, 100.0)
+    for t in range(T):
+        drift = plant * ivol * clv[max(0, t - window):t].mean(axis=0) if t > 0 else 0.0
+        r[t] = beta * mkt[t] + drift + rng.normal(0, ivol)
+        close[t] = prev * (1 + r[t])
+        open_[t] = prev * np.exp(rng.normal(0, 0.3 * ivol))
+        up, dn = np.abs(rng.normal(0, 0.6 * ivol, N)), np.abs(rng.normal(0, 0.6 * ivol, N))
+        high[t] = np.maximum(open_[t], close[t]) * np.exp(up)
+        low[t] = np.minimum(open_[t], close[t]) * np.exp(-dn)
+        clv[t] = (2 * close[t] - high[t] - low[t]) / (high[t] - low[t])
+        prev = close[t]
+    tv = np.exp(level + 0.3 * rng.standard_normal((T, N)))
+    vwap = (high + low + close) / 3
+    ids = [f"S{i:03d}" for i in range(N)]
+    prices = pd.DataFrame({"date": np.repeat(dates, N), "stock_id": np.tile(ids, T),
+                           "adj_close": close.ravel(), "ret": r.ravel(), "turnover_inr": tv.ravel(),
+                           "open": open_.ravel(), "high": high.ravel(), "low": low.ravel(), "close": close.ravel(),
+                           "volume": (tv / vwap).ravel()})
+    spells = pd.DataFrame({"stock_id": ids, "start": pd.Timestamp(start), "end": pd.NaT})
+    return prices, spells, pd.Series("Synthetic", index=ids, name="industry")
+
+
+def load_market(dry_run: bool, synthetic: str = "basic", ohlcv: bool = False):
     """(prices, spells, industry) for a run: NSE data, or one of the synthetic markets."""
     if not dry_run:
-        prices, spells = load_prices()
+        prices, spells = load_prices(ohlcv=ohlcv)
         return prices, spells, load_industries()
+    if synthetic == "ohlc":                           # lesson 4: bar-shape effect planted
+        return make_synthetic_ohlc()
+    if synthetic == "ohlc-null":                      # lesson 4: same market, nothing planted
+        return make_synthetic_ohlc(plant=0.0)
     if synthetic == "sectors":
         return make_synthetic_sectors()
     if synthetic == "sectors-stress":                 # lesson 3b: reversal stronger in stressed spells (planted)

@@ -14,26 +14,28 @@ from nmg.metrics import daily_ic
 from nmg.tensors import DayData
 
 
-def ic_series(dd: DayData, score: np.ndarray, days) -> pd.Series:
-    return daily_ic(score, dd.Y, dd.labelled, dd.sessions, days=days)
+def ic_series(dd: DayData, score: np.ndarray, days, mask=None) -> pd.Series:
+    """Daily IC; ``mask`` (D, N) restricts each day to a sub-universe (e.g. the 100 most liquid)."""
+    m = dd.labelled if mask is None else dd.labelled & mask
+    return daily_ic(score, dd.Y, m, dd.sessions, days=days)
 
 
-def summarize(dd: DayData, scores: dict, name: str, days) -> dict:
-    ic = ic_series(dd, scores[name], days)
-    est, lo, hi = block_bootstrap_ci(ic)
+def summarize(dd: DayData, scores: dict, name: str, days, mask=None, alpha: float = 0.05) -> dict:
+    ic = ic_series(dd, scores[name], days, mask)
+    est, lo, hi = block_bootstrap_ci(ic, alpha=alpha)
     return {"signal": name, "mean_ic": est, "ci_low": lo, "ci_high": hi, "days": int(ic.notna().sum()),
             "share_days_positive": float((ic.dropna() > 0).mean())}
 
 
-def compare(dd: DayData, scores: dict, a: str, b: str, days) -> dict:
-    """IC(a) - IC(b) on identical days, with a block-bootstrap CI."""
-    d = (ic_series(dd, scores[a], days) - ic_series(dd, scores[b], days)).dropna()
-    est, lo, hi = block_bootstrap_ci(d)
+def compare(dd: DayData, scores: dict, a: str, b: str, days, mask=None, alpha: float = 0.05) -> dict:
+    """IC(a) - IC(b) on identical days, with a block-bootstrap CI (coverage 1 - alpha)."""
+    d = (ic_series(dd, scores[a], days, mask) - ic_series(dd, scores[b], days, mask)).dropna()
+    est, lo, hi = block_bootstrap_ci(d, alpha=alpha)
     return {"comparison": f"{a} − {b}", "diff": est, "ci_low": lo, "ci_high": hi, "days": len(d)}
 
 
-def by_year(dd: DayData, scores: dict, names, days) -> pd.DataFrame:
-    return pd.DataFrame({n: ic_series(dd, scores[n], days).groupby(dd.sessions[days].year).mean() for n in names})
+def by_year(dd: DayData, scores: dict, names, days, mask=None) -> pd.DataFrame:
+    return pd.DataFrame({n: ic_series(dd, scores[n], days, mask).groupby(dd.sessions[days].year).mean() for n in names})
 
 
 def log_trials(path: str, lesson: int, rows: pd.DataFrame, config: dict, note: str = "") -> None:

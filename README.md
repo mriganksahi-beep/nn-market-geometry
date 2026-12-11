@@ -19,10 +19,10 @@ It is also a course in neural networks, written as it is worked through: each le
 | 2b | Do the network's interactions predict? Ridge with interactions chosen without look-ahead ([notebook](notebooks/lesson2b_interaction_test.ipynb)) | Done: no interaction qualified; even hindsight-chosen ones add nothing to ridge ([results](results/lesson2b/RESULTS.md)) |
 | 3 | Stocks as points on a sphere: anchor graphs, dislocation, migration; does the geometry carry information? ([notes](docs/lessons/03_embeddings_and_geometry.md), [notebook](notebooks/lesson3_geometry.ipynb)) | Done: geometry adds nothing to ridge, stable-neighbourhood idea not supported; peer-relative reversal exists, concentrated in compressed markets ([results](results/lesson3/RESULTS.md)) |
 | 3b | Is weekly reversal stronger when stocks move together? A test on stocks ranked 101–200, which played no part in spotting the pattern ([notebook](notebooks/lesson3b_compression_reversal.ipynb)) | Done: does not replicate by the pre-registered rule (+0.016, CI −0.004 to +0.034); peer-relative reversal itself replicates ([results](results/lesson3b/RESULTS.md)) |
-| 4 | Graph attention, written by hand | |
-| 5 | Recurrence: the GRU | |
-| 6 | Opening the box: attention maps, market atlas, shock propagation | |
-| 7 | The spatio-temporal hypersphere model | |
+| 4 | Information: Qlib's Alpha158 library, LightGBM, and a GRU reading raw 60-day bars; top 200, portfolios after costs ([notes](docs/lessons/04_information.md), [notebook](notebooks/lesson4_information.ipynb)) | Built, independently reviewed, planted and null dry runs passed; NSE run pending |
+| 5 | Relations: cross-sectional attention (which stocks inform which) | |
+| 6 | Market intelligence: market-guided gating and pattern routing | |
+| 7 | Integration, interpretation, and the single opening of the sealed holdout | |
 
 ## Data and design
 

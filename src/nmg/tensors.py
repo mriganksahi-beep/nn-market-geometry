@@ -100,3 +100,11 @@ def pack_panel(panel: pd.DataFrame, x_cols: list[str]) -> DayData:
     exists[day, slot] = True
     labelled = exists & ~np.isnan(Y)
     return DayData(sessions, day, slot, X, np.nan_to_num(Y), exists, labelled, x_cols)
+
+
+def attach_ids(dd: DayData, panel: pd.DataFrame) -> DayData:
+    """Record which stock sits in each (day, slot), for portfolio turnover across days."""
+    ids = np.full((dd.D, dd.nmax), None, dtype=object)
+    ids[dd.day, dd.slot] = panel["stock_id"].to_numpy()
+    dd.ids = ids
+    return dd
