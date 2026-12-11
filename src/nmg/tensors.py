@@ -87,13 +87,18 @@ class DayData:
         return self.torch_cache[device]
 
 
-def pack_panel(panel: pd.DataFrame, x_cols: list[str]) -> DayData:
+def pack_panel(panel: pd.DataFrame, x_cols: list[str], values: np.ndarray | None = None) -> DayData:
+    """Pack the panel's inputs (columns ``x_cols``, or a ready rows x features array ``values``) and target."""
     sessions = pd.DatetimeIndex(sorted(panel["date"].unique()))
     day = sessions.get_indexer(panel["date"])
     slot = panel.groupby("date").cumcount().to_numpy()
     D, N, F = len(sessions), int(slot.max()) + 1, len(x_cols)
     X = np.zeros((D, N, F), "float32")
-    X[day, slot] = np.nan_to_num(panel[x_cols].to_numpy() - 0.5, nan=0.0)
+    if values is None:
+        X[day, slot] = np.nan_to_num(panel[x_cols].to_numpy() - 0.5, nan=0.0)
+    else:
+        for j in range(0, F, 16):                                  # a few columns at a time keeps memory low
+            X[day, slot, j:j + 16] = np.nan_to_num(values[:, j:j + 16] - 0.5, nan=0.0)
     Y = np.full((D, N), np.nan, "float32")
     Y[day, slot] = panel["target"].to_numpy()
     exists = np.zeros((D, N), bool)

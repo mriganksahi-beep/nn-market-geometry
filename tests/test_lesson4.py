@@ -122,3 +122,13 @@ def test_ridge_fit_unchanged_by_blockwise_accumulation(small_market):
     X, y = dd.X[tr][m].astype(float), dd.Y[tr][m].astype(float)
     Xc, yc = X - X.mean(0), y - y.mean()
     np.testing.assert_allclose(beta, np.linalg.solve(Xc.T @ Xc + a * np.eye(dd.F), Xc.T @ yc), rtol=1e-6, atol=1e-9)
+
+
+def test_rank_library_matches_pandas_ranks(small_market):
+    prices, panel, _ = small_market
+    lib = library.alpha158(prices, panel["stock_id"].unique(), keep=panel[["stock_id", "date"]])
+    ranks, cols = library.rank_library(panel, lib)
+    m = panel[["date", "stock_id"]].merge(lib, on=["stock_id", "date"], how="left")
+    want = m.groupby("date")[library.NAMES].rank(pct=True).to_numpy("float32")
+    np.testing.assert_allclose(ranks, want, equal_nan=True)
+    assert len(lib) == len(panel)                      # only the panel's rows are kept

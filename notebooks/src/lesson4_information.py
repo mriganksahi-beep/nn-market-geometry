@@ -130,40 +130,50 @@ print(f'device {DEVICE} | dry run {DRY_RUN} ({DRY_VARIANT if DRY_RUN else "NSE d
 # stocks exactly like the ten features (rank in (0, 1], minus 0.5, missing → 0). Sequences are gathered on demand.
 
 # %%
+import gc
+def memory():
+    try:
+        import psutil
+        return f'{psutil.Process().memory_info().rss / 1e9:.1f} GB in use'
+    except ImportError:
+        return ''
+
 t0 = time.time()
-market = universe.load_market(DRY_RUN, SYNTH, ohlcv=True)
-prices = market[0]
-panel = universe.load_or_build_panel(CACHE, DRY_RUN, start=TRAIN_START, top_n=TOP_N, horizons=(H, 20), synthetic=SYNTH,
-                                     market=market)
+panel = universe.load_or_build_panel(CACHE, DRY_RUN, start=TRAIN_START, top_n=TOP_N, horizons=(H, 20), synthetic=SYNTH)
 stocks = panel['stock_id'].unique()
+gc.collect()
+prices = universe.load_market(DRY_RUN, SYNTH, ohlcv=True, stock_ids=stocks)[0]   # bars of the universe's stocks only
 key = hashlib.sha1((inspect.getsource(library) + SYNTH + str(DRY_RUN) + str(len(panel)) + ','.join(sorted(stocks))).encode()).hexdigest()[:10]
 lpath = f"{CACHE}/alpha158_{'synthetic-' + SYNTH if DRY_RUN else 'nse'}_top{TOP_N}_{key}.parquet"
 if os.path.exists(lpath):
     lib = pd.read_parquet(lpath)
 else:
-    lib = library.alpha158(prices, stocks)
+    lib = library.alpha158(prices, stocks, keep=panel[['stock_id', 'date']])
     lib.to_parquet(lpath, index=False)
-print(f'{len(panel):,} stock-days, {len(stocks)} distinct stocks, library {lib.shape[1] - 2} features ({time.time() - t0:.0f}s)')
-_p = prices[prices['stock_id'].isin(set(stocks))]
-_v = _p['turnover_inr'] / _p['volume'].where(_p['volume'] > 0)
+print(f'{len(panel):,} stock-days, {len(stocks)} distinct stocks, library {lib.shape[1] - 2} features ({time.time() - t0:.0f}s, {memory()})')
+_v = prices['turnover_inr'] / prices['volume'].where(prices['volume'] > 0)
 print(f"VWAP (value / volume) outside the day's low-high range, so replaced by the close: "
-      f"{(~_v.between(_p['low'] * 0.999, _p['high'] * 1.001)).mean():.2%} of stock-days (should be small)")
-del _p, _v
+      f"{(~_v.between(prices['low'] * 0.999, prices['high'] * 1.001)).mean():.2%} of stock-days (should be small)")
+del _v
 
 x10 = tensors.add_inputs_and_target(panel, label=f'fwd_{H}')
 ranks, xlib = library.rank_library(panel, lib)
-panel[xlib] = ranks
-del ranks, lib
+del lib
+gc.collect()
 dd10 = tensors.attach_ids(tensors.pack_panel(panel, x10), panel)
-ddlib = tensors.attach_ids(tensors.pack_panel(panel, xlib), panel)
+ddlib = tensors.attach_ids(tensors.pack_panel(panel, xlib, values=ranks), panel)
+coverage = pd.Series((~np.isnan(ranks)).mean(0), index=xlib).groupby(lambda c: library.family(c[2:])).mean()
+del ranks
+gc.collect()
 ddseq = sequences.build_sequences(prices, ddlib, panel)
+del prices
+gc.collect()
 assert (dd10.day == ddlib.day).all() and (dd10.slot == ddlib.slot).all() and np.array_equal(dd10.Y, ddlib.Y)
 TEST = np.flatnonzero(dd10.sessions.year.isin(TEST_YEARS))
 top100 = dd10.pack(panel['sel_rank'].to_numpy() <= 100, fill=0).astype(bool)
 masks = {'top 200': None, 'top 100': top100, 'ranks 101-200': dd10.exists & ~top100}
-coverage = panel[xlib].notna().mean().groupby(lambda c: library.family(c[2:])).mean()
 print(f'{dd10.D} days x {dd10.nmax} slots; inputs: 10 | {ddlib.F} | 60 bars x 6 fields '
-      f'(full 60-bar history for {ddseq.valid[dd10.exists].mean():.1%} of stock-days); test days {len(TEST)}')
+      f'(full 60-bar history for {ddseq.valid[dd10.exists].mean():.1%} of stock-days); test days {len(TEST)}; {memory()}')
 print('library coverage by family (share of stock-days with a value):')
 print(coverage.sort_values().round(3).to_string())
 

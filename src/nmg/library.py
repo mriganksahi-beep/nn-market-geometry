@@ -150,32 +150,44 @@ def _one_stock(b: pd.DataFrame) -> dict:
     return out
 
 
-def alpha158(prices: pd.DataFrame, stock_ids=None) -> pd.DataFrame:
+def alpha158(prices: pd.DataFrame, stock_ids=None, keep: pd.DataFrame | None = None) -> pd.DataFrame:
     """The 158 features for every (stock_id, date) row of ``prices`` (restricted to ``stock_ids`` if given).
 
+    Each stock's features are computed on its full history, but only the rows listed in ``keep``
+    (columns stock_id, date; e.g. the panel's rows) are returned, which keeps memory low.
     Returns stock_id, date and the 158 columns (float32; infinities set to NaN).
     """
     bars = adjusted_bars(prices if stock_ids is None else prices[prices["stock_id"].isin(set(stock_ids))])
+    wanted = None if keep is None else {s: d.to_numpy() for s, d in keep.groupby("stock_id")["date"]}
     parts = []
     for sid, b in bars.groupby("stock_id", sort=False):
         feats = _one_stock(b)
-        df = pd.DataFrame({k: feats[k] for k in NAMES}, dtype="float32")
-        df.insert(0, "date", b["date"].to_numpy())
+        rows = np.ones(len(b), bool) if wanted is None else np.isin(b["date"].to_numpy(), wanted.get(sid, []))
+        if not rows.any():
+            continue
+        block = np.column_stack([feats[k][rows] for k in NAMES]).astype("float32")
+        block[~np.isfinite(block)] = np.nan
+        df = pd.DataFrame(block, columns=NAMES)
+        df.insert(0, "date", b["date"].to_numpy()[rows])
         df.insert(0, "stock_id", sid)
         parts.append(df)
-    out = pd.concat(parts, ignore_index=True)
-    out[NAMES] = out[NAMES].replace([np.inf, -np.inf], np.nan)
-    return out
+        del feats
+    return pd.concat(parts, ignore_index=True)
 
 
-def rank_library(panel: pd.DataFrame, lib: pd.DataFrame, prefix: str = "a_") -> tuple[pd.DataFrame, list[str]]:
-    """Merge the library onto the panel's rows and rank each feature across stocks each day, in (0, 1].
+def rank_library(panel: pd.DataFrame, lib: pd.DataFrame, prefix: str = "a_") -> tuple[np.ndarray, list[str]]:
+    """Each library feature ranked across the day's stocks, in (0, 1], aligned to the panel's rows.
 
     Ranking uses only the stocks in the day's universe (the panel's rows), like the ten features.
+    Returns a float32 array (rows x 158), built a few columns at a time to keep memory low.
     """
-    m = panel[["date", "stock_id"]].merge(lib, on=["stock_id", "date"], how="left", validate="1:1")
-    ranks = m.groupby("date")[NAMES].rank(pct=True, method="average").astype("float32")
-    cols = [prefix + n for n in NAMES]
-    ranks.columns = cols
-    ranks.index = panel.index
-    return ranks, cols
+    pos = pd.MultiIndex.from_frame(lib[["stock_id", "date"]]).get_indexer(pd.MultiIndex.from_frame(panel[["stock_id", "date"]]))
+    out = np.full((len(panel), len(NAMES)), np.nan, dtype="float32")
+    dates = panel["date"].to_numpy()
+    for j in range(0, len(NAMES), 16):
+        cols = NAMES[j:j + 16]
+        vals = lib[cols].to_numpy()[pos]
+        vals[pos < 0] = np.nan
+        block = pd.DataFrame(vals, columns=cols)
+        out[:, j:j + 16] = block.groupby(dates).rank(pct=True, method="average").to_numpy("float32")
+    return out, [prefix + n for n in NAMES]

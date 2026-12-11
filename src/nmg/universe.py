@@ -23,15 +23,18 @@ PRICE_COLS = ["date", "stock_id", "adj_close", "ret", "turnover_inr"]
 OHLCV_COLS = ["open", "high", "low", "close", "volume"]      # raw (unadjusted) bar; adj_close / close is the adjustment factor
 
 
-def load_prices(ohlcv: bool = False) -> tuple[pd.DataFrame, pd.DataFrame]:
+def load_prices(ohlcv: bool = False, stock_ids=None) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Adjusted NSE prices of every stock ever in the Nifty 500, and the membership spells.
 
-    With ``ohlcv`` the raw open, high, low, close and volume are kept too (lesson 4).
+    With ``ohlcv`` the raw open, high, low, close and volume are kept too (lesson 4). With ``stock_ids`` only
+    those stocks are read from disk, which keeps memory low.
     Needs IMVF_DATA_ROOT pointing at the data folder written by india-ml-vs-factors.
     """
     spells = pd.read_csv(REPO_ROOT / "data/reference/nifty500_membership.csv", parse_dates=["start", "end"])
     interim = repo_path(load_config()["paths"]["interim"])
-    prices = pd.read_parquet(interim / "prices.parquet", columns=PRICE_COLS + (OHLCV_COLS if ohlcv else []))
+    keep = spells["stock_id"] if stock_ids is None else pd.Index(stock_ids)
+    prices = pd.read_parquet(interim / "prices.parquet", columns=PRICE_COLS + (OHLCV_COLS if ohlcv else []),
+                             filters=[("stock_id", "in", sorted(set(keep)))])
     prices = prices[prices["stock_id"].isin(spells["stock_id"])]      # ever-members only: saves memory
     return prices.reset_index(drop=True), spells
 
@@ -263,15 +266,16 @@ def make_synthetic_ohlc(n_stocks: int = 400, start: str = "2010-01-01", end: str
     return prices, spells, pd.Series("Synthetic", index=ids, name="industry")
 
 
-def load_market(dry_run: bool, synthetic: str = "basic", ohlcv: bool = False):
-    """(prices, spells, industry) for a run: NSE data, or one of the synthetic markets."""
+def load_market(dry_run: bool, synthetic: str = "basic", ohlcv: bool = False, stock_ids=None):
+    """(prices, spells, industry) for a run: NSE data, or one of the synthetic markets (``stock_ids``: only these)."""
     if not dry_run:
-        prices, spells = load_prices(ohlcv=ohlcv)
+        prices, spells = load_prices(ohlcv=ohlcv, stock_ids=stock_ids)
         return prices, spells, load_industries()
-    if synthetic == "ohlc":                           # lesson 4: bar-shape effect planted
-        return make_synthetic_ohlc()
-    if synthetic == "ohlc-null":                      # lesson 4: same market, nothing planted
-        return make_synthetic_ohlc(plant=0.0)
+    if synthetic in ("ohlc", "ohlc-null"):            # lesson 4: bar-shape effect planted / nothing planted
+        prices, spells, industry = make_synthetic_ohlc(plant=0.15 if synthetic == "ohlc" else 0.0)
+        if stock_ids is not None:
+            prices = prices[prices["stock_id"].isin(set(stock_ids))].reset_index(drop=True)
+        return prices, spells, industry
     if synthetic == "sectors":
         return make_synthetic_sectors()
     if synthetic == "sectors-stress":                 # lesson 3b: reversal stronger in stressed spells (planted)
