@@ -65,4 +65,5 @@ def load(cache: str, dry_run: bool, synthetic: str, lesson4_out: str, device: st
     scores["gru-seq"] = wf.scores["mlp"]
     test = np.flatnonzero(dd10.sessions.year.isin(s["test_years"]))
     top100 = dd10.pack(panel["sel_rank"].to_numpy() <= 100, fill=0).astype(bool)
-    return dict(panel=panel, dd=dd10, scores=scores, test=test, top100=top100, epochs=epochs, checkpoints=ckpt)
+    return dict(panel=panel, dd=dd10, ddseq=ddseq, scores=scores, test=test, top100=top100, epochs=epochs,
+                checkpoints=ckpt, settings=s)
