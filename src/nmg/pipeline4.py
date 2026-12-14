@@ -100,3 +100,52 @@ def lesson5_fingerprint(dry_run: bool, hybrid_folder: str, industry_code) -> str
     return hashlib.sha1(json.dumps([H, TRAIN_START, attention.HP_RELATIONAL, list(s["test_years"]), list(s["seeds"]), hybrid_folder]).encode()
                         + inspect.getsource(attention).encode() + inspect.getsource(train).encode()
                         + industry_code.tobytes()).hexdigest()[:8]
+
+
+def lesson5b_fingerprint(dry_run: bool, hybrid_folder: str, industry_code, group_code, gresp, comove, raw) -> str:
+    """The checkpoint fingerprint the lesson 5b notebook computed for its v2 relational layers."""
+    import pandas as pd
+    import nmg.metrics
+    from nmg import attention, attention2, globalpeers
+    s = settings(dry_run)
+    return hashlib.sha1(json.dumps([H, TRAIN_START, attention.HP_RELATIONAL, list(s["test_years"]), list(s["seeds"]), hybrid_folder]).encode()
+                        + inspect.getsource(attention2).encode() + inspect.getsource(globalpeers).encode() + inspect.getsource(train).encode()
+                        + inspect.getsource(attention).encode() + inspect.getsource(nmg.metrics).encode()
+                        + industry_code.tobytes() + group_code.tobytes() + gresp.tobytes() + comove.tobytes()
+                        + pd.util.hash_pandas_object(raw.fillna(0)).values.tobytes()).hexdigest()[:8]
+
+
+def load_attention_v2(L: dict, ddh, hybrids: dict, hybrid_folder: str, root: str, cache: str, lesson5b_out: str,
+                      synthetic: str, device: str = "cpu") -> dict:
+    """Lesson 5b's attention-v2 test predictions, reloaded (not retrained) by rebuilding exactly its inputs.
+    Returns scores plus the prices (adjusted close, traded value) of the panel's stocks for other uses."""
+    import numpy as np
+    import pandas as pd
+    from nmg import attention, attention2, globalpeers
+    dd, panel, s, dry_run = L["dd"], L["panel"], L["settings"], L["dry_run"]
+    industry = universe.load_industries() if not dry_run else pd.Series("Synthetic", index=panel["stock_id"].unique())
+    ind_codes, _ = pd.factorize(industry.dropna())
+    codes = pd.Series(ind_codes, index=industry.dropna().index)
+    industry_code = dd.pack(panel["stock_id"].map(codes).fillna(-1).to_numpy(), fill=-1).astype(int)
+    group_code = attention2.group_codes(panel, dd, pd.read_csv(f"{root}/reference/business_groups.csv"))
+    prices = universe.load_market(dry_run, synthetic, stock_ids=panel["stock_id"].unique())[0]
+    sessions = pd.DatetimeIndex(sorted(prices["date"].unique()))
+    sessions = sessions[sessions >= pd.Timestamp("2009-06-01")]
+    rel = globalpeers.relative_wide(prices, panel, sessions)
+    raw = globalpeers.synthetic(sessions) if dry_run else globalpeers.fetch(f"{cache}/global_yahoo.parquet")
+    m1, gval_s = globalpeers.moves(raw, sessions)
+    inputs = dict(industry_code=industry_code, group_code=group_code, comove=globalpeers.comovement(rel, dd, panel),
+                  gresp=globalpeers.to_slots(globalpeers.response(rel, m1), rel, dd),
+                  gval=gval_s[rel.index.get_indexer(dd.sessions)], r=attention.relative_returns(ddh))
+    assert (rel.index.get_indexer(dd.sessions) >= 0).all() and np.isfinite(inputs["gval"]).all()
+    fp = lesson5b_fingerprint(dry_run, hybrid_folder, industry_code, group_code, inputs["gresp"], inputs["comove"], raw)
+    ckpt = f"{lesson5b_out}/checkpoints_{fp}"
+    import os
+    missing = [f"{t}_{y}_seed{sd}.pt" for t in ("attn", "twin") for y in s["test_years"] for sd in s["seeds"]
+               if not os.path.exists(f"{ckpt}/{t}_{y}_seed{sd}.pt")]
+    if missing:
+        raise RuntimeError(f"lesson 5b's saved layers were not found in {ckpt} ({len(missing)} missing, e.g. {missing[0]}). "
+                           "Something they depend on has changed (code, or the cached overseas data); refusing to retrain, "
+                           "since a retrained attention-v2 would not be the model lesson 5b reported.")
+    run = attention2.run(ddh, hybrids, inputs, s["test_years"], s["seeds"], H, TRAIN_START, device, checkpoint=ckpt, verbose=False)
+    return dict(score=run["attn"][0], checkpoints=ckpt, prices=prices, sessions=sessions)

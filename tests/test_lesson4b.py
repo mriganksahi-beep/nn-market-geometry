@@ -91,3 +91,17 @@ def test_lesson5_fingerprint_matches_notebook(dry):
     env = dict(hashlib=hashlib, json=json, inspect=inspect, train=train, attention=attention, H=5, TRAIN_START="2011-01-01",
                S=s, ckpt_h="folder", industry_code=code)
     assert eval(line, env) == pipeline4.lesson5_fingerprint(dry, "folder", code)
+
+
+@pytest.mark.parametrize("dry", [True, False])
+def test_lesson5b_fingerprint_matches_notebook(dry):
+    import nmg, nmg.metrics
+    from nmg import attention, attention2, globalpeers
+    src = open("notebooks/src/lesson5b_smarter_relations.py").read()
+    line = re.search(r"FP = (hashlib.sha1\(.*?\.hexdigest\(\)\[:8\])", src, re.S).group(1)
+    a, g, gr, cm = np.arange(6).reshape(2, 3), np.ones((2, 3), int), np.zeros((2, 3, 4), "float32"), np.zeros((2, 3, 3), "float16")
+    raw = pd.DataFrame({"x": [1.0, 2.0]})
+    env = dict(hashlib=hashlib, json=json, inspect=inspect, train=train, attention=attention, attention2=attention2, globalpeers=globalpeers,
+               nmg=nmg, pd=pd, H=5, TRAIN_START="2011-01-01", S=pipeline4.settings(dry), ckpt_h="folder", industry_code=a, group_code=g,
+               inputs=dict(gresp=gr, comove=cm), raw=raw)
+    assert eval(line, env) == pipeline4.lesson5b_fingerprint(dry, "folder", a, g, gr, cm, raw)
