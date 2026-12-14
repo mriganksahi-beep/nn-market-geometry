@@ -69,3 +69,13 @@ def test_combine_of_identical_scores_is_their_zscore(mkt):
     _, dd, _, _ = mkt
     score = np.where(dd.exists, np.random.default_rng(3).standard_normal(dd.exists.shape), np.nan)
     np.testing.assert_allclose(trading.combine(dd, score, score), trading.zscore_days(score, dd.exists), equal_nan=True)
+
+
+@pytest.mark.parametrize("dry", [True, False])
+def test_hybrid_fingerprint_matches_lesson4c_notebook(dry):
+    from nmg import hybrid
+    src = open("notebooks/src/lesson4c_hybrid.py").read()
+    line = re.search(r"FP = (hashlib.sha1\(.*?\.hexdigest\(\)\[:8\])", src, re.S).group(1)
+    env = dict(hashlib=hashlib, json=json, inspect=inspect, train=train, hybrid=hybrid, H=5, TRAIN_START="2011-01-01",
+               S=pipeline4.settings(dry))
+    assert eval(line, env) == pipeline4.hybrid_fingerprint(dry)

@@ -66,4 +66,28 @@ def load(cache: str, dry_run: bool, synthetic: str, lesson4_out: str, device: st
     test = np.flatnonzero(dd10.sessions.year.isin(s["test_years"]))
     top100 = dd10.pack(panel["sel_rank"].to_numpy() <= 100, fill=0).astype(bool)
     return dict(panel=panel, dd=dd10, ddseq=ddseq, scores=scores, test=test, top100=top100, epochs=epochs,
-                checkpoints=ckpt, settings=s)
+                checkpoints=ckpt, settings=s, dry_run=dry_run)
+
+
+def hybrid_fingerprint(dry_run: bool) -> str:
+    """The checkpoint fingerprint the lesson 4c notebook computed for its hybrids."""
+    from nmg import hybrid
+    s = settings(dry_run)
+    return hashlib.sha1(json.dumps([H, TRAIN_START, train.HP_LESSON1, s["max_epochs"]["gru"], s["seeds_choose"], s["seeds"]]).encode()
+                        + inspect.getsource(hybrid).encode() + inspect.getsource(train).encode()).hexdigest()[:8]
+
+
+def load_hybrids(L: dict, lesson4c_out: str, device: str = "cpu"):
+    """Lesson 4c's trained hybrids (reloaded from their checkpoints, not retrained): (HybridData, WalkForward, epochs, folder)."""
+    from nmg import hybrid
+    s, dd = L["settings"], L["dd"]
+    ddh = hybrid.hybrid_data(L["ddseq"], dd)
+    ckpt = f"{lesson4c_out}/checkpoints_{hybrid_fingerprint(L['dry_run'])}"
+    make = lambda: hybrid.HybridGRU(n_features=ddh.F)
+    epochs = {}
+    for year in s["test_years"]:
+        epochs[year], _, _ = train.choose_epochs(make, ddh, year, H, TRAIN_START, s["seeds_choose"], train.HP_LESSON1, device,
+                                                 max_epochs=s["max_epochs"]["gru"], checkpoint=ckpt)
+    wf = train.walk_forward_fixed(ddh, H, TRAIN_START, s["seeds"], epochs, train.HP_LESSON1, device, make_model=make,
+                                  test_years=s["test_years"], tag="hybrid ", checkpoint=ckpt, ridge=False)
+    return ddh, wf, epochs, ckpt
