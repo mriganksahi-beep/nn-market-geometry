@@ -91,3 +91,12 @@ def load_hybrids(L: dict, lesson4c_out: str, device: str = "cpu"):
     wf = train.walk_forward_fixed(ddh, H, TRAIN_START, s["seeds"], epochs, train.HP_LESSON1, device, make_model=make,
                                   test_years=s["test_years"], tag="hybrid ", checkpoint=ckpt, ridge=False)
     return ddh, wf, epochs, ckpt
+
+
+def lesson5_fingerprint(dry_run: bool, hybrid_folder: str, industry_code) -> str:
+    """The checkpoint fingerprint the lesson 5 notebook computed for its relational layers."""
+    from nmg import attention
+    s = settings(dry_run)
+    return hashlib.sha1(json.dumps([H, TRAIN_START, attention.HP_RELATIONAL, list(s["test_years"]), list(s["seeds"]), hybrid_folder]).encode()
+                        + inspect.getsource(attention).encode() + inspect.getsource(train).encode()
+                        + industry_code.tobytes()).hexdigest()[:8]

@@ -79,3 +79,15 @@ def test_hybrid_fingerprint_matches_lesson4c_notebook(dry):
     env = dict(hashlib=hashlib, json=json, inspect=inspect, train=train, hybrid=hybrid, H=5, TRAIN_START="2011-01-01",
                S=pipeline4.settings(dry))
     assert eval(line, env) == pipeline4.hybrid_fingerprint(dry)
+
+
+@pytest.mark.parametrize("dry", [True, False])
+def test_lesson5_fingerprint_matches_notebook(dry):
+    from nmg import attention
+    src = open("notebooks/src/lesson5_relations.py").read()
+    line = re.search(r"FP = (hashlib.sha1\(.*?\.hexdigest\(\)\[:8\])", src, re.S).group(1)
+    code = np.arange(12).reshape(3, 4)
+    s = pipeline4.settings(dry)
+    env = dict(hashlib=hashlib, json=json, inspect=inspect, train=train, attention=attention, H=5, TRAIN_START="2011-01-01",
+               S=s, ckpt_h="folder", industry_code=code)
+    assert eval(line, env) == pipeline4.lesson5_fingerprint(dry, "folder", code)
