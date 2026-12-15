@@ -140,12 +140,32 @@ def load_attention_v2(L: dict, ddh, hybrids: dict, hybrid_folder: str, root: str
     assert (rel.index.get_indexer(dd.sessions) >= 0).all() and np.isfinite(inputs["gval"]).all()
     fp = lesson5b_fingerprint(dry_run, hybrid_folder, industry_code, group_code, inputs["gresp"], inputs["comove"], raw)
     ckpt = f"{lesson5b_out}/checkpoints_{fp}"
+    import glob
     import os
-    missing = [f"{t}_{y}_seed{sd}.pt" for t in ("attn", "twin") for y in s["test_years"] for sd in s["seeds"]
-               if not os.path.exists(f"{ckpt}/{t}_{y}_seed{sd}.pt")]
-    if missing:
-        raise RuntimeError(f"lesson 5b's saved layers were not found in {ckpt} ({len(missing)} missing, e.g. {missing[0]}). "
-                           "Something they depend on has changed (code, or the cached overseas data); refusing to retrain, "
-                           "since a retrained attention-v2 would not be the model lesson 5b reported.")
+    expected = [f"{t}_{y}_seed{sd}.pt" for t in ("attn", "twin") for y in s["test_years"] for sd in s["seeds"]]
+    complete = lambda folder: all(os.path.exists(f"{folder}/{f}") for f in expected)
+    verify = False
+    if not complete(ckpt):
+        # The fingerprint hashes the data's exact in-memory form, which library versions can change without changing any
+        # value (e.g. the time unit of a date index). Fall back to the single complete lesson 5b folder, and accept it only
+        # if it reproduces lesson 5b's reported accuracy below.
+        found = [f for f in sorted(glob.glob(f"{lesson5b_out}/checkpoints_*")) if complete(f)]
+        if len(found) != 1:
+            raise RuntimeError(f"lesson 5b's saved layers were not found in {ckpt}, and {len(found)} complete lesson 5b "
+                               "checkpoint folders exist (need exactly one); refusing to retrain, since a retrained "
+                               "attention-v2 would not be the model lesson 5b reported.")
+        print(f"fingerprint folder {os.path.basename(ckpt)} not found; using {os.path.basename(found[0])}, to be verified against lesson 5b's results")
+        ckpt, verify = found[0], True
+    run = attention2.run(ddh, hybrids, inputs, s["test_years"], s["seeds"], H, TRAIN_START, device, checkpoint=ckpt, verbose=False)
+    if verify:
+        from nmg import evaluate
+        reported = pd.read_csv(f"{lesson5b_out}/ic_summary.csv")
+        want = reported[(reported["signal"] == "attention-v2") & (reported["universe"] == "top 200")]["mean_ic"].iloc[0]
+        test = np.flatnonzero(dd.sessions.year.isin(s["test_years"]))
+        got = evaluate.summarize(dd, {"a": run["attn"][0]}, "a", test)["mean_ic"]
+        if abs(got - want) > 5e-5:
+            raise RuntimeError(f"the reloaded attention-v2 has IC {got:.5f}, but lesson 5b reported {want:.5f}: not the same "
+                               "model or not the same inputs; stopping.")
+        print(f"verified: reloaded attention-v2 reproduces lesson 5b's IC ({got:.5f} vs reported {want:.5f})")
     run = attention2.run(ddh, hybrids, inputs, s["test_years"], s["seeds"], H, TRAIN_START, device, checkpoint=ckpt, verbose=False)
     return dict(score=run["attn"][0], checkpoints=ckpt, prices=prices, sessions=sessions)
