@@ -85,6 +85,9 @@ if IN_COLAB:
         if not os.path.isdir(path):
             subprocess.run(['git', 'clone', '-q', f'https://github.com/mriganksahi-beep/{repo}.git', path], check=True)
         subprocess.run(['git', '-C', path, 'pull', '-q'], check=True)
+    # forget any project code loaded earlier in this session, so the code just pulled is what runs
+    for _m in [m for m in sys.modules if m == 'nmg' or m.startswith(('nmg.', 'imvf'))]:
+        del sys.modules[_m]
     ROOT, IMVF = '/content/nn-market-geometry', '/content/india-ml-vs-factors'
 else:
     ROOT = os.path.abspath(os.path.join(os.getcwd(), '..')) if os.path.basename(os.getcwd()) == 'notebooks' else os.getcwd()
