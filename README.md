@@ -26,7 +26,7 @@ It is also a course in neural networks, written as it is worked through: each le
 | 5b | Smarter relations: overseas markets as speakers, Indian business groups, 250-day co-movement ([notebook](notebooks/lesson5b_smarter_relations.ipynb)) | Done: attention-v2 IC 0.059, highest so far; R1b (vs twin) +0.004 and R2b +0.004 not confirmed; overseas head learned sensible links (metals to base metals, IT to Infosys ADR and US tech) but added nothing at a weekly horizon; groups nothing; industry still the main source ([results](results/lesson5b/RESULTS.md)) |
 | 6 | Market intelligence: a gate that reads the market's state and decides how much to trust the checklist, the chart and peers ([notebook](notebooks/lesson6_market_state.ipynb)) | Done: M1 (gate − fixed blend) −0.001 and M2 −0.002 not confirmed; knowing the market's state did not help; the best fixed blend leans 59% on peers ([results](results/lesson6/RESULTS.md)) |
 | 7 | Learning from more stocks: train on the whole Nifty 500, fine-tune on the top 200 ([notebook](notebooks/lesson7_more_stocks.ipynb), [results](results/lesson7/RESULTS.md)) | P1 +0.003, not confirmed (98.75%); gain in ranks 101–200 |
-| 8 | Path signatures: a transparent mathematical chart reader | Planned (16 Dec) |
+| 8 | Path signatures: a transparent mathematical chart reader ([notebook](notebooks/lesson8_signatures.ipynb)) | Built; NSE run pending |
 | 9 | Trading smarter: ensemble uncertainty and a cost-aware no-trade band | Planned (17 Dec) |
 | Final | Freeze the specification, then open the sealed 2024–2026 holdout once | Planned (20 Dec) |
 
