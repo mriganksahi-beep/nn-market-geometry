@@ -27,7 +27,7 @@ It is also a course in neural networks, written as it is worked through: each le
 | 6 | Market intelligence: a gate that reads the market's state and decides how much to trust the checklist, the chart and peers ([notebook](notebooks/lesson6_market_state.ipynb)) | Done: M1 (gate − fixed blend) −0.001 and M2 −0.002 not confirmed; knowing the market's state did not help; the best fixed blend leans 59% on peers ([results](results/lesson6/RESULTS.md)) |
 | 7 | Learning from more stocks: train on the whole Nifty 500, fine-tune on the top 200 ([notebook](notebooks/lesson7_more_stocks.ipynb), [results](results/lesson7/RESULTS.md)) | P1 +0.003, not confirmed (98.75%); gain in ranks 101–200 |
 | 8 | Path signatures: a transparent mathematical chart reader ([notebook](notebooks/lesson8_signatures.ipynb), [results](results/lesson8/RESULTS.md)) | S2 −0.0004, not confirmed; the chart reader mainly reads volatility and trend |
-| 9 | Trading smarter: ensemble uncertainty and a cost-aware no-trade band | Planned (17 Dec) |
+| 9 | Trading smarter: ensemble uncertainty, a learned no-trade band, a cost-aware final layer ([notebook](notebooks/lesson9_trade_smarter.ipynb)) | Built; NSE run pending |
 | Final | Freeze the specification, then open the sealed 2024–2026 holdout once | Planned (20 Dec) |
 
 ## Data and design
