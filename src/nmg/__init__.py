@@ -15,4 +15,4 @@ protection against look-ahead there carries over. This package adds:
 
 # Each notebook states the version it was written for; the setup cell stops if an older copy is open in Colab
 # (the setup cell updates this package with git pull, but cannot update the notebook cells already open).
-NOTEBOOK_VERSIONS = {"lesson4": "2026-12-11c", "lesson4b": "2026-12-11a", "lesson4c": "2026-12-14a", "lesson5": "2026-12-14a", "lesson5b": "2026-12-14a", "lesson6": "2026-12-14a", "lesson7": "2026-12-15a", "lesson8": "2026-12-15a", "lesson9": "2026-12-16a"}
+NOTEBOOK_VERSIONS = {"lesson4": "2026-12-11c", "lesson4b": "2026-12-11a", "lesson4c": "2026-12-14a", "lesson5": "2026-12-14a", "lesson5b": "2026-12-14a", "lesson6": "2026-12-14a", "lesson7": "2026-12-15a", "lesson8": "2026-12-15a", "lesson9": "2026-12-16a", "lesson10": "2026-12-17a"}
