@@ -28,7 +28,7 @@ It is also a course in neural networks, written as it is worked through: each le
 | 7 | Learning from more stocks: train on the whole Nifty 500, fine-tune on the top 200 ([notebook](notebooks/lesson7_more_stocks.ipynb), [results](results/lesson7/RESULTS.md)) | P1 +0.003, not confirmed (98.75%); gain in ranks 101–200 |
 | 8 | Path signatures: a transparent mathematical chart reader ([notebook](notebooks/lesson8_signatures.ipynb), [results](results/lesson8/RESULTS.md)) | S2 −0.0004, not confirmed; the chart reader mainly reads volatility and trend |
 | 9 | Trading smarter: ensemble uncertainty, a learned no-trade band, a cost-aware final layer ([notebook](notebooks/lesson9_trade_smarter.ipynb), [results](results/lesson9/RESULTS.md)) | K1 +6.0% a year net, **confirmed** (98.75%); K2 +5.9% (secondary); U1 not confirmed |
-| 10 | Last arrangements: 5- and 20-day blend, neutralisation against statistical industries, a stack of the three best models ([notebook](notebooks/lesson10_last_arrangements.ipynb)) | Built; NSE run pending |
+| 10 | Last arrangements: 5- and 20-day blend, neutralisation against statistical industries, a stack of the three best models ([notebook](notebooks/lesson10_last_arrangements.ipynb), [results](results/lesson10/RESULTS.md)) | Stack IC 0.059, **confirmed**; K1 re-confirmed at 99.29%; T1, T2 not confirmed |
 | Final | Freeze the specification, then open the sealed 2024–2026 holdout once | Planned (20 Dec) |
 
 ## Data and design
