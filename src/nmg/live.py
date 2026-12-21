@@ -281,13 +281,13 @@ def write_tracker(path_dir: str, books: list[dict], perf: pd.DataFrame, summ: pd
     pct = lambda x: "" if pd.isna(x) else f"{x * 100:+.1f}%"
     lines = ["# Live paper trading", "",
              f"*Updated {pd.Timestamp.now():%d %B %Y} with data to {pd.Timestamp(data_end):%d %B %Y}. {run_note}*", "",
-             "The strategy tested on the 2024–2026 holdout, and its three closest alternatives, trade on paper here week "
-             "by week. Each week the models rank the 200 most traded Nifty 500 stocks using only what was known at that "
+             "The strategy tested on the 2024–2026 holdout in [the working paper](../README.md), and its three closest "
+             "alternatives, trade on paper here week by week. Each week the models rank the 200 most traded Nifty 500 stocks using only what was known at that "
              "week's last close; each paper portfolio (a *book*) buys or sells at the next session's close and pays "
              "modelled trading costs. The *universe* below is the equal-weighted average of those 200 stocks. Nothing is "
-             "backfilled: the record starts on the first weekly run, each decision uses only data up to its week's close "
+             "backfilled: the record starts in its first week, each decision uses only data up to its week's close "
              "and is normally recorded before its execution (any week recorded late is marked below), and the log only "
-             "ever grows. Each run records a fingerprint of the log, and the commit history shows when every entry was "
+             "ever grows. Each update records a fingerprint of the log, and the commit history shows when every entry was "
              "published.", "",
              "![Cumulative return over the universe](performance.png)", "",
              "| Book | Since | Weeks | Return after costs | Universe | Over the universe | Weeks ahead | Worst relative fall | Costs paid |",
@@ -305,8 +305,8 @@ def write_tracker(path_dir: str, books: list[dict], perf: pd.DataFrame, summ: pd
         late = late[late["start"].notna() & (pd.to_datetime(late["recorded_on"]) > pd.to_datetime(late["start"]))]
     if len(late):
         weeks = sorted(late["signal_date"].unique())
-        lines += ["", f"*Recorded late: {len(weeks)} week(s) ({', '.join(weeks)}) were missed by a weekly run and recorded "
-                  "afterwards, from data up to that week's close only; `recorded_on` in the log shows when.*"]
+        lines += ["", f"*Recorded late: {len(weeks)} week(s) ({', '.join(weeks)}) were recorded after their execution "
+                  "date, from data up to that week's close only; `recorded_on` in the log shows when.*"]
     comps = [("frozen", "stack-buffer", "Does the learned no-trade band beat the simple buffer? (the holdout's F3)"),
              ("k2", "stack-buffer", "Does the cost-aware layer beat the simple buffer? (the holdout's S1)")]
     rows_c = []
@@ -343,6 +343,6 @@ def write_tracker(path_dir: str, books: list[dict], perf: pd.DataFrame, summ: pd
               "[data layer](https://github.com/mriganksahi-beep/india-ml-vs-factors)"
               + (f"; the Nifty 500 membership is as of {membership_as_of}, carried forward between the index's twice-yearly reviews." if membership_as_of else "."),
               "- **Files.** `data/decisions.csv` (every weekly book, append-only), `data/performance.csv` (each holding "
-              "period), `data/runs.csv` (each weekly run, with a fingerprint of the decision log).", ""]
+              "period), `data/runs.csv` (each weekly update, with a fingerprint of the decision log).", ""]
     with open(os.path.join(path_dir, "README.md"), "w") as fh:
         fh.write("\n".join(lines))
