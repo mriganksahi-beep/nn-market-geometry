@@ -7,3 +7,7 @@ __pycache__/
 .pytest_cache/
 .ipynb_checkpoints/
 .cache/
+
+# Local dry runs on artificial data, and the local trial log
+results/*_dry_run*/
+results/trial_log.csv
