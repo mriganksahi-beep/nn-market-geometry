@@ -11,3 +11,6 @@ __pycache__/
 # Local dry runs on artificial data, and the local trial log
 results/*_dry_run*/
 results/trial_log.csv
+
+# The live record publishes its log
+!live/data/
