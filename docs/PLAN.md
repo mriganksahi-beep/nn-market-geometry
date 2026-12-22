@@ -157,3 +157,7 @@ Written before the first live run. The holdout used data to the end of November 
 - The weeks ending 27 November, 4, 11 and 18 December are decided on the first run (22 December 2026) by exactly the live rules: the 2026 models trained by the holdout's recipe on data before 2026, scores and costs from data up to each week's close only, and execution at the next session's close.
 - These weeks were recorded after their trades would have been executed. The tracker marks them as *reconstructed*, separately from weeks that a later update misses, and the log's `recorded_on` column shows the date. From the week ending 24 December 2026, every week is recorded before its execution.
 - Nothing about the reconstructed weeks may change the specification, the books or the rules, whatever they show. Four weeks say almost nothing about the trading questions, which need about four years or more.
+
+## 22 December 2026 (project closed)
+
+The research phase of this repository is closed. The specification, the books and the rules are fixed; from here the repository changes only through the weekly live updates (`live/`) and corrections of errors, which will be recorded here. New ideas are developed in new repositories and, once frozen, join the live paper-trading record as further books.
