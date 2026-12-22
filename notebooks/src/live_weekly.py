@@ -25,11 +25,12 @@ DRY_RUN = False
 DRY_VARIANT = 'ohlc'
 DATA = '/content/drive/MyDrive/india-ml-vs-factors-data'
 PUBLISH = True                           # push live/ to GitHub (needs the GITHUB_TOKEN secret)
-NB_VERSION = '2026-12-21a'               # must match nmg.NOTEBOOK_VERSIONS['live_weekly']
+NB_VERSION = '2026-12-22a'               # must match nmg.NOTEBOOK_VERSIONS['live_weekly']
 TRAIN_ON_CPU = False                     # the yearly training takes hours on CPU: allowed only if set to True
 ALLOW_MODEL_CHANGE = False               # True only to accept new models mid-year (recorded in runs.csv)
 TODAY = None                             # None = today; a date string only for testing
 SIM_END = None                           # dry run only: pretend the data end on this date
+RECORD_FROM = '2026-11-27'               # first run only: the record starts at the first week after the holdout's data
 
 # %%
 import os, sys, subprocess
@@ -159,7 +160,10 @@ decisions = decisions if decisions is not None else pd.DataFrame(columns=live.DE
 if runs is not None and len(runs):
     assert live.ledger_hash(decisions) == runs['ledger_hash'].iloc[-1], 'the decision log differs from the one the last run left: stop and check'
 week_ends = live.week_end_sessions(dd.sessions, TODAY)
-START = pd.Timestamp(runs['start'].iloc[0]) if runs is not None and len(runs) else week_ends[-1]
+if runs is not None and len(runs):
+    START = pd.Timestamp(runs['start'].iloc[0])
+else:
+    START = min([d for d in week_ends if d >= pd.Timestamp(RECORD_FROM)], default=week_ends[-1]) if RECORD_FROM else week_ends[-1]
 decided = {(b, pd.Timestamp(d)) for b, d in decisions[['book', 'signal_date']].drop_duplicates().itertuples(index=False)}
 pending = [d for d in week_ends if d >= START and any((b['name'], d) not in decided for b in live.BOOKS)]
 print(f'live since {START:%Y-%m-%d}; weeks to decide: {[d.date().isoformat() for d in pending] or "none"}')

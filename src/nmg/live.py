@@ -279,16 +279,23 @@ def write_tracker(path_dir: str, books: list[dict], perf: pd.DataFrame, summ: pd
     plt.close(fig)
 
     pct = lambda x: "" if pd.isna(x) else f"{x * 100:+.1f}%"
+    start_note = "The log only ever grows: no decision is changed after it is recorded. "
+    if len(decisions):
+        first_week = pd.Timestamp(decisions["signal_date"].min())
+        first_rec = pd.Timestamp(decisions["recorded_on"].min())
+        start_note = (f"The record begins with the week ending {first_week:%d %B %Y}, the first week after the data used in the "
+                      f"holdout test. Weeks that ended before the weekly updates began on {first_rec:%d %B %Y} were reconstructed "
+                      "on that day, with the frozen models and data up to each week's close only, and are marked below; from "
+                      "then on each week is recorded before its trades are executed. Every decision uses only data up to its "
+                      "week's close, and the log only ever grows: no decision is changed after it is recorded. ")
     lines = ["# Live paper trading", "",
              f"*Updated {pd.Timestamp.now():%d %B %Y} with data to {pd.Timestamp(data_end):%d %B %Y}. {run_note}*", "",
              "The strategy tested on the 2024–2026 holdout in [the working paper](../README.md), and its three closest "
              "alternatives, trade on paper here week by week. Each week the models rank the 200 most traded Nifty 500 stocks using only what was known at that "
              "week's last close; each paper portfolio (a *book*) buys or sells at the next session's close and pays "
-             "modelled trading costs. The *universe* below is the equal-weighted average of those 200 stocks. Nothing is "
-             "backfilled: the record starts in its first week, each decision uses only data up to its week's close "
-             "and is normally recorded before its execution (any week recorded late is marked below), and the log only "
-             "ever grows. Each update records a fingerprint of the log, and the commit history shows when every entry was "
-             "published.", "",
+             "modelled trading costs. The *universe* below is the equal-weighted average of those 200 stocks. "
+             + start_note +
+             "Each update records a fingerprint of the log, and the commit history shows when every entry was published.", "",
              "![Cumulative return over the universe](performance.png)", "",
              "| Book | Since | Weeks | Return after costs | Universe | Over the universe | Weeks ahead | Worst relative fall | Costs paid |",
              "|---|---|---|---|---|---|---|---|---|"]
@@ -304,9 +311,16 @@ def write_tracker(path_dir: str, books: list[dict], perf: pd.DataFrame, summ: pd
         late = late.merge(ex, on=["book", "signal_date"], how="left")
         late = late[late["start"].notna() & (pd.to_datetime(late["recorded_on"]) > pd.to_datetime(late["start"]))]
     if len(late):
-        weeks = sorted(late["signal_date"].unique())
-        lines += ["", f"*Recorded late: {len(weeks)} week(s) ({', '.join(weeks)}) were recorded after their execution "
-                  "date, from data up to that week's close only; `recorded_on` in the log shows when.*"]
+        first_rec = decisions["recorded_on"].min()
+        recon = sorted(late.loc[late["recorded_on"] == first_rec, "signal_date"].unique())
+        caught = sorted(late.loc[late["recorded_on"] != first_rec, "signal_date"].unique())
+        if recon:
+            lines += ["", f"*Reconstructed: {len(recon)} week(s) ({', '.join(recon)}) ended before the weekly updates began "
+                      f"and were recorded on {pd.Timestamp(first_rec):%d %B %Y}, after their trades would have been executed. "
+                      "They use the frozen models and data up to each week's close only, but they were not recorded in advance.*"]
+        if caught:
+            lines += ["", f"*Recorded late: {len(caught)} week(s) ({', '.join(caught)}) were missed by an update and recorded "
+                      "after their execution date, from data up to that week's close only; `recorded_on` in the log shows when.*"]
     comps = [("frozen", "stack-buffer", "Does the learned no-trade band beat the simple buffer? (the holdout's F3)"),
              ("k2", "stack-buffer", "Does the cost-aware layer beat the simple buffer? (the holdout's S1)")]
     rows_c = []
